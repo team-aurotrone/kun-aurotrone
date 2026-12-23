@@ -232,7 +232,7 @@ def serve_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int,
                 port: int = 8790) -> str:
     """Start the panel on a daemon thread; returns the token."""
     handler_cls, token = make_panel(agent, state_dir, env, raw_handler, owner_chat)
-    server = ThreadingHTTPServer(("0.0.0.0", port), handler_cls)
+    server = ThreadingHTTPServer((os.environ.get("KUN_PANEL_HOST", "127.0.0.1"), port), handler_cls)
     threading.Thread(target=server.serve_forever, daemon=True,
                      name="kun-panel").start()
     return token

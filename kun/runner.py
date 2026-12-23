@@ -131,6 +131,12 @@ def _shell_block_reason(cmd: str) -> str | None:
     if any(bad in low for bad in BLOCKED_FRAGMENTS):
         return "BLOCKED: ye command host ki safety ke liye allow nahi hai"
     allow_raw = os.environ.get("KUN_SHELL_ALLOW", "").strip()
+    if not allow_raw:
+        # default (no allowlist): chaining aur substitution band - ek seedhi command chalegi
+        for frag in (";", "&&", "||", "`", "$(", "\n"):
+            if frag in cmd:
+                return ("BLOCKED: bina KUN_SHELL_ALLOW ke sirf ek seedhi command "
+                        "chalti hai (chaining/substitution band hai)")
     if allow_raw:
         prefixes = [s.strip().lower() for s in allow_raw.split(",") if s.strip()]
         try:
@@ -149,9 +155,15 @@ def _shell_block_reason(cmd: str) -> str | None:
     return None
 
 # Round cap agent loop ka. 0 = unlimited (KUN_MAX_ROUNDS se set hota hai).
-MAX_ROUNDS = int(os.environ.get("KUN_MAX_ROUNDS", "0")) or 10**9
+try:
+    MAX_ROUNDS = int(os.environ.get("KUN_MAX_ROUNDS", "0")) or 10**9
+except ValueError:
+    MAX_ROUNDS = 10**9
 # Sub-agent loop ka cap bhi env se; 0 = unlimited.
-SUB_MAX_ROUNDS = int(os.environ.get("KUN_SUB_ROUNDS", "0")) or 10**9
+try:
+    SUB_MAX_ROUNDS = int(os.environ.get("KUN_SUB_ROUNDS", "0")) or 10**9
+except ValueError:
+    SUB_MAX_ROUNDS = 10**9
 
 
 def _owner_list() -> list[str]:

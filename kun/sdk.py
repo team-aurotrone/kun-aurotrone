@@ -38,6 +38,11 @@ class PluginContext:
 
     # --- shell -------------------------------------------------------------
     def run(self, cmd: str, timeout: int = 60) -> str:
+        # plugins bhi wahi shell rules follow karte hain jo runner use karta hai
+        from .runner import _shell_block_reason
+        block = _shell_block_reason(cmd)
+        if block:
+            return block
         try:
             proc = subprocess.run(cmd, shell=True, capture_output=True, text=True,
                                   timeout=timeout)
