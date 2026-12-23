@@ -84,7 +84,9 @@ SYSTEM_PROMPT = (
     "KUN_FIND: <query>               purani chats me search: jo baat pehle hui thi wo dhoondo (chat history ka full-text search)\n"
     "KUN_NEW: naya session            is chat ki purani baat-cheet bhool jao; context fresh ho jaata hai\n"
     "MCP server mode: python3 -m kun.mcpserver  kun ko kisi doosre AI tool me MCP tools ki tarah jodo (stdio); kun_shell sirf KUN_MCP_SHELL=1 par\n"
-    "Discord channel: DISCORD_BOT_TOKEN set karo, bot khud discord pe sunne lagta hai (discord.py pehle install karna hota hai)\n"    "KUN_WACONNECT: <phone>             connect a WhatsApp number: starts the bridge and the pairing code arrives in the Telegram chat\n"
+    "Discord channel: DISCORD_BOT_TOKEN set karo, bot khud discord pe sunne lagta hai (discord.py pehle install karna hota hai)\n"
+    "KUN_HUB: list | search <q> | install <naam> | remove <naam>  plugin/skill hub: ready skills install karo (install se pehle KUN_ASK se user ki haan lo)\n"
+    "KUN_WACONNECT: <phone>             connect a WhatsApp number: starts the bridge and the pairing code arrives in the Telegram chat\n"
     "KUN_MCPLIST: [server]             MCP servers ke tools list karo (config: ~/.kun/mcp_servers.json); server name khali ho to sab dikhte hain\n"
     "KUN_MCP: <server> <tool> [json]   kisi MCP server ka tool chalao; json args optional (na do to {'text': args})\n"
     "KUN_REPO: <git-url ya local-path> kisi bhi repo ko clone karke padho: structure, languages, README aur absorb plan; clone path report me hota hai, KUN_READ se files padho\n"
@@ -779,7 +781,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                          "KUN_GOAL", "KUN_SANDBOX", "KUN_VAULT", "KUN_EGRESS",
                          "KUN_NODE", "KUN_DEPLOY", "KUN_VEDIT", "KUN_SKILL",
                          "KUN_CHANNELS",
-                         "KUN_IMG", "KUN_POLL", "KUN_FIND"}
+                         "KUN_IMG", "KUN_POLL", "KUN_FIND", "KUN_HUB"}
                     or kind in plugins) and not _is_owner(chat_id):
                 if not _owner_list():
                     result = ("server actions fail-closed band hain: KUN_OWNERS set nahi hai. "
@@ -998,6 +1000,9 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 agent.audit.record("session.reset", {"chat": chat_id})
                 result = ("naya session shuru: is chat ki purani baat-cheet "
                           "bhool gaya, context saaf hai")
+            elif kind == "KUN_HUB":
+                from .hub import dispatch as _hub
+                result = _hub(arg or "")
             elif kind == "KUN_SUBTASK":
                 if not _is_owner(chat_id):
                     result = "sub-agent sirf owner ke liye allowed hai"

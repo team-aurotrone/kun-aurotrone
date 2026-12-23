@@ -100,3 +100,50 @@ def test_runner_has_new_actions():
     assert 'kind == "KUN_NEW"' in src
     assert "KUN_NEW: naya session" in src
     assert "discord_loop" in src
+
+
+def test_hub_list_search_install_remove(tmp_path, monkeypatch):
+    import kun.hub as hub
+    raw = tmp_path / "demo.md"
+    raw.write_text("demo skill body\n")
+    idx = tmp_path / "index.json"
+    idx.write_text(json.dumps({"items": [
+        {"name": "demo-skill", "type": "skill", "desc": "test skill for hub",
+         "url": f"file://{raw}"}]}))
+    monkeypatch.setenv("KUN_HUB_INDEX", f"file://{idx}")
+    monkeypatch.setenv("KUN_HOME", str(tmp_path / "kunhome"))
+    out = hub.dispatch("list")
+    assert "demo-skill" in out and "installed" in out.lower()
+    out = hub.dispatch("search demo")
+    assert "demo-skill" in out
+    out = hub.dispatch("install nope")
+    assert "nahi mila" in out
+    out = hub.dispatch("install demo-skill")
+    assert "install ho gaya" in out
+    f = tmp_path / "kunhome" / "skills" / "demo-skill.md"
+    assert f.exists()
+    out = hub.dispatch("remove demo-skill")
+    assert "hat gaya" in out
+    assert not f.exists()
+
+
+def test_hub_skill_frontmatter_cleaned(tmp_path, monkeypatch):
+    import kun.hub as hub
+    raw = tmp_path / "raw.md"
+    raw.write_text('---\nname: demo\ndescription: "ek test skill"\n---\n\nBody here\n')
+    idx = tmp_path / "index.json"
+    idx.write_text(json.dumps({"items": [
+        {"name": "fm-skill", "type": "skill", "desc": "d", "url": f"file://{raw}"}]}))
+    monkeypatch.setenv("KUN_HUB_INDEX", f"file://{idx}")
+    monkeypatch.setenv("KUN_HOME", str(tmp_path / "kunhome2"))
+    out = hub.dispatch("install fm-skill")
+    assert "install ho gaya" in out
+    text = (tmp_path / "kunhome2" / "skills" / "fm-skill.md").read_text()
+    assert text.startswith("ek test skill") and "---" not in text.splitlines()[0]
+
+
+def test_runner_has_hub():
+    import inspect
+    import kun.runner as runner
+    src = inspect.getsource(runner)
+    assert 'kind == "KUN_HUB"' in src and "KUN_HUB" in src

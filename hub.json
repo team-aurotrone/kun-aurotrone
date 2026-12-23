@@ -1,0 +1,9 @@
+{
+  "items": [
+    {"name": "weather", "type": "skill", "desc": "Current weather + forecasts (wttr.in fallback, travel planning)", "url": "https://raw.githubusercontent.com/team-aurotrone/kun-aurotrone/main/skills/weather/SKILL.md"},
+    {"name": "summarize", "type": "skill", "desc": "URLs, videos, podcasts, articles, PDFs summarize/transcribe", "url": "https://raw.githubusercontent.com/team-aurotrone/kun-aurotrone/main/skills/summarize/SKILL.md"},
+    {"name": "github", "type": "skill", "desc": "GitHub PRs, issues, repos manage karne ka tarika", "url": "https://raw.githubusercontent.com/team-aurotrone/kun-aurotrone/main/skills/github/SKILL.md"},
+    {"name": "gh-issues", "type": "skill", "desc": "GitHub issues triage aur batch kaam", "url": "https://raw.githubusercontent.com/team-aurotrone/kun-aurotrone/main/skills/gh-issues/SKILL.md"},
+    {"name": "skill-creator", "type": "skill", "desc": "Nayi skill likhne ka framework (kun khud skills banaye)", "url": "https://raw.githubusercontent.com/team-aurotrone/kun-aurotrone/main/skills/skill-creator/SKILL.md"}
+  ]
+}
