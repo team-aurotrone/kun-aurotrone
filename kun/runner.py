@@ -1457,6 +1457,27 @@ def main() -> None:
                 pass
 
     threading.Thread(target=compact_loop, daemon=True).start()
+
+    def boot_heal() -> None:
+        """Browser engine missing ho to bot KHUD background me install karta hai."""
+        try:
+            import playwright.sync_api  # noqa: F401
+            return
+        except ImportError:
+            pass
+        try:
+            from .browser import BrowserSession
+            print("KUN boot: browser engine missing, background install shuru", flush=True)
+            BrowserSession._self_install()
+            try:
+                import playwright.sync_api  # noqa: F401
+                print("KUN boot: browser engine install ho gaya", flush=True)
+            except ImportError:
+                print("KUN boot: browser engine install fail, user ko batao ki KUN_INSTALL: playwright chalao", flush=True)
+        except Exception as exc:  # noqa: BLE001 - boot heal is best-effort
+            print(f"KUN boot: self-install error: {exc}", flush=True)
+
+    threading.Thread(target=boot_heal, daemon=True).start()
     if env.get("KUN_WA_PORT"):
         start_wa_server(make_wa_responder(agent, llm), port=int(env["KUN_WA_PORT"]), env=env)
     tg = TelegramChannel(token)

@@ -196,8 +196,12 @@ def get_video_transcript(url: str, timeout: int = 180) -> str:
     url = (url or "").strip()
     if not url:
         raise LearnerError("video ka URL do")
+    import shutil
     import tempfile
 
+    if shutil.which("yt-dlp") is None:
+        subprocess.run(["python3", "-m", "pip", "install", "--quiet", "--break-system-packages",
+                        "yt-dlp"], check=False, timeout=600)
     with tempfile.TemporaryDirectory() as tmp:
         proc = subprocess.run(
             ["yt-dlp", "--skip-download", "--write-auto-subs", "--write-subs",
