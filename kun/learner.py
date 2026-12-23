@@ -216,3 +216,36 @@ def get_video_transcript(url: str, timeout: int = 180) -> str:
         best = max(subs, key=lambda fn: os.path.getsize(os.path.join(tmp, fn)))
         with open(os.path.join(tmp, best), encoding="utf-8", errors="replace") as fh:
             return parse_vtt(fh.read())
+
+
+def download_video(url: str, timeout: int = 100, max_mb: int = 80) -> str:
+    """Platform ki video (insta reel, yt short, tiktok) /tmp me download karo.
+
+    Public videos yt-dlp se bina login aksar mil jaati hain; ye path bot ko
+    video SACHT me dekhne deta hai (frames + audio), captions ke aage.
+    """
+    url = (url or "").strip()
+    if not url:
+        raise LearnerError("video ka URL do")
+    import shutil
+    import time
+
+    if shutil.which("yt-dlp") is None:
+        subprocess.run(["python3", "-m", "pip", "install", "--quiet",
+                        "--break-system-packages", "yt-dlp"], check=False, timeout=600)
+    out = "/tmp/kun_link_video_%d.mp4" % int(time.time() * 1000)
+    proc = subprocess.run(
+        ["yt-dlp", "--no-playlist", "-f",
+         "bv*[height<=720][filesize<%dM]+ba/b[height<=720]/b" % max_mb,
+         "--max-filesize", "%dM" % max_mb, "--merge-output-format", "mp4",
+         "-o", out, url],
+        capture_output=True, text=True, timeout=timeout)
+    if not os.path.exists(out) or os.path.getsize(out) < 10_000:
+        if os.path.exists(out):
+            try:
+                os.remove(out)
+            except OSError:
+                pass
+        raise LearnerError(
+            "video download nahi hui (" + (proc.stderr.strip()[-160:] or "yt-dlp fail") + ")")
+    return out

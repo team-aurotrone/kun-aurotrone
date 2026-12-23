@@ -619,14 +619,22 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 host = urlparse.urlparse(u).netloc.lower()
                 is_video = any(pat in host for pat in ("youtube.com", "youtu.be", "instagram.com", "facebook.com", "tiktok.com"))
                 if is_video:
-                    try:  # video/reel links ko pehle yt-dlp se transcript padho, warna page ka text
+                    _tr = ""
+                    try:  # captions saste hain, pehle ye padho
                         from .learner import get_video_transcript
                         _tr = get_video_transcript(u, timeout=60)
-                        with _pf_lock:
-                            _pf_results[u] = ("video", _tr)
-                        return
-                    except Exception:  # noqa: BLE001 - transcript fail: page text ka fallback niche
+                    except Exception:  # noqa: BLE001 - transcript fail: download try karo
                         pass
+                    _vp = ""
+                    try:  # asli video dekho: download karke frames + audio padho
+                        from .learner import download_video
+                        _vp = download_video(u, timeout=100)
+                    except Exception:  # noqa: BLE001 - download fail: captions/page fallback niche
+                        pass
+                    if _tr or _vp:
+                        with _pf_lock:
+                            _pf_results[u] = ("video", _tr, _vp)
+                        return
                 try:
                     page = fetch_url(u, timeout=10)
                     with _pf_lock:
@@ -640,14 +648,42 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 _t = threading.Thread(target=_pf_one, args=(_u,), daemon=True)
                 _t.start()
                 _pf_threads.append(_t)
+            _pf_join = 70
+            if any(any(p in urlparse.urlparse(u).netloc.lower() for p in
+                       ("youtube.com", "youtu.be", "instagram.com", "facebook.com",
+                        "tiktok.com")) for u in _pf_urls):
+                _pf_join = 110  # video download + dekhna lamba hota hai
             for _t in _pf_threads:
-                _t.join(timeout=70)
+                _t.join(timeout=_pf_join)
+            # link ki video download ho gayi? to use SACHT me dekho (frames + audio)
             for _u in _pf_urls:
-                _kind, _content = _pf_results.get(_u, ("page", ""))
+                _got = _pf_results.get(_u)
+                if _got and _got[0] == "video" and len(_got) == 3 and _got[2]:
+                    _vp, _tr = _got[2], _got[1]
+                    _watch, _werr = "", ""
+                    try:
+                        from .media import analyze_video
+                        _watch = analyze_video(_vp, stripped, llm)
+                    except Exception as _exc:  # noqa: BLE001 - dekhna best-effort hai
+                        _werr = str(_exc)[-160:]
+                    finally:
+                        for _f in (_vp, _vp.rsplit(".", 1)[0] + "_a.wav",
+                                   _vp.rsplit(".", 1)[0] + "_sheet.jpg"):
+                            try:
+                                os.remove(_f)
+                            except OSError:
+                                pass
+                    _note = (f"Video {_u} download karke dekhi (frames + audio):\n{_watch}"
+                             if _watch else f"Video {_u} download hui par dekhne me dikkat ({_werr}).")
+                    if _tr:
+                        _note += "\nCaptions/transcript (pehle 3000 chars):\n" + _tr[:3000]
+                    _pf_results[_u] = ("video", _note)
+            for _u in _pf_urls:
+                _kind, _content = _pf_results.get(_u, ("page", "", ""))[:2]
                 if _kind == "video":
                     context.append({
                         "role": "system",
-                        "content": f"Video {_u} transcript (pehle 6000 chars):\n{_content[:6000]}\nIska jawab user ke message ke hisaab se do.",
+                        "content": f"Video {_u} ka content (dekha hua + transcript, pehle 6000 chars):\n{_content[:6000]}\nIska jawab user ke message ke hisaab se do.",
                     })
                 elif _content:
                     context.append({"role": "system", "content": _content})
