@@ -2,6 +2,7 @@
 
 KUN_IMG: <prompt> isko chalata hai. Engine: stabilityai/stable-diffusion-xl
 (NVIDIA NIM; flux.1-schnell/sd3.5 endpoints 2026-12-06 ko EOL ho gaye, isliye hata diye).
+NVIDIA se 403/404 aaye to pollinations.ai fallback chal jaata hai (bina key).
 Output: /tmp/kun_img_<ms>.png
 """
 from __future__ import annotations
@@ -72,6 +73,22 @@ def generate(prompt: str, key, out: str | None = None,
                 return out
             except Exception as exc:  # noqa: BLE001 - agli key try karo
                 last = "%s: %s" % (model.split("/")[-1], str(exc)[:160])
+    # Fallback: pollinations.ai - bina key wala public rasta
+    try:
+        import urllib.parse
+        url = ("https://image.pollinations.ai/prompt/%s?width=1024&height=1024"
+               "&nologo=true&seed=%d") % (urllib.parse.quote(prompt), int(time.time()) % 999999)
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0",
+                                                   "Accept": "image/*"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+        if len(data) >= 1000 and (data[:8] == b"\x89PNG\r\n\x1a\n" or data[:3] == b"\xff\xd8\xff"):
+            with open(out, "wb") as fh:
+                fh.write(data)
+            return out
+        last = "pollinations: image chhoti/khaali aayi (%d bytes)" % len(data)
+    except Exception as exc:  # noqa: BLE001
+        last = "pollinations: %s" % str(exc)[:160]
     raise RuntimeError("image generate nahi hui: %s" % last)
 def generate(prompt: str, key: str, out: str | None = None,
              timeout: int = 90) -> str:
