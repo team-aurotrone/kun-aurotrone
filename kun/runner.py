@@ -582,30 +582,49 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
 
         # pre-fetch any links so plain questions get page content without a round-trip
         wants_ss = any(word in stripped.lower() for word in ("ss ", "screenshot", "ss do", "ss bhejo"))
-        for url in find_urls(stripped)[:2]:
-            host = urlparse.urlparse(url).netloc.lower()
-            is_video = any(pat in host for pat in ("youtube.com", "youtu.be", "instagram.com", "facebook.com", "tiktok.com"))
-            if is_video:
-                try:  # video/reel links ko pehle yt-dlp se transcript padho, warna page ka text
-                    from .learner import get_video_transcript
-                    _tr = get_video_transcript(url)
+        _pf_urls = find_urls(stripped)[:2]
+        _pf_results: dict[str, tuple[str, str]] = {}
+        if _pf_urls:  # links parallel padho: ek bhi link pe bot jama na ho
+            _pf_lock = threading.Lock()
+
+            def _pf_one(u: str) -> None:
+                host = urlparse.urlparse(u).netloc.lower()
+                is_video = any(pat in host for pat in ("youtube.com", "youtu.be", "instagram.com", "facebook.com", "tiktok.com"))
+                if is_video:
+                    try:  # video/reel links ko pehle yt-dlp se transcript padho, warna page ka text
+                        from .learner import get_video_transcript
+                        _tr = get_video_transcript(u, timeout=60)
+                        with _pf_lock:
+                            _pf_results[u] = ("video", _tr)
+                        return
+                    except Exception:  # noqa: BLE001 - transcript fail: page text ka fallback niche
+                        pass
+                try:
+                    page = fetch_url(u, timeout=10)
+                    with _pf_lock:
+                        _pf_results[u] = ("page", f"Webpage {u} (title: {page['title']}):\n{page['text'][:3000]}")
+                except WebToolError as exc:
+                    with _pf_lock:
+                        _pf_results[u] = ("page", f"Webpage {u} could not be fetched: {exc}")
+
+            _pf_threads = []
+            for _u in _pf_urls:
+                _t = threading.Thread(target=_pf_one, args=(_u,), daemon=True)
+                _t.start()
+                _pf_threads.append(_t)
+            for _t in _pf_threads:
+                _t.join(timeout=70)
+            for _u in _pf_urls:
+                _kind, _content = _pf_results.get(_u, ("page", ""))
+                if _kind == "video":
                     context.append({
                         "role": "system",
-                        "content": f"Video {url} transcript (pehle 3000 chars):\n{_tr[:3000]}\nIska jawab user ke message ke hisaab se do.",
+                        "content": f"Video {_u} transcript (pehle 3000 chars):\n{_content[:3000]}\nIska jawab user ke message ke hisaab se do.",
                     })
-                    continue
-                except Exception:  # noqa: BLE001 - transcript fail: page text ka fallback niche
-                    pass
-            try:
-                page = fetch_url(url, timeout=12)
-                context.append({
-                    "role": "system",
-                    "content": f"Webpage {url} (title: {page['title']}):\n{page['text'][:3000]}",
-                })
-                if wants_ss:
-                    return "__SCREENSHOT__" + url
-            except WebToolError as exc:
-                context.append({"role": "system", "content": f"Webpage {url} could not be fetched: {exc}"})
+                elif _content:
+                    context.append({"role": "system", "content": _content})
+                    if wants_ss and "could not be fetched" not in _content:
+                        return "__SCREENSHOT__" + _u
 
         recalled = agent.memory.recall(stripped, limit=5)
         if recalled:
@@ -663,7 +682,9 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 "Purani baat-cheet ka saaraansh (isko dhyan me rakho, context nahi tootega):\n"
                 + summary)})
         for turn in history.recent(_hist_key(chat_id), n=8):
-            context.append(turn)
+            # bade turns prompt bhaari karte hain: sirf head rakho, speed ke liye
+            context.append({"role": str(turn.get("role") or "user"),
+                            "content": str(turn.get("content") or "")[:1800]})
         context.append({"role": "user", "content": stripped})
         agent.audit.record("chat.received", {"chat": chat_id, "chars": len(stripped)})
 
