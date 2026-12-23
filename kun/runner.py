@@ -82,7 +82,9 @@ SYSTEM_PROMPT = (
     "KUN_IMG: <prompt>               text se image bana ke photo bhejo (NVIDIA pe chalta hai; ban jaye to photo khud-ba-khud chat me aayegi)\n"
     "KUN_POLL: sawaal | option 1 | option 2   Telegram poll bhejo (2 se 10 options; piped se alag karo)\n"
     "KUN_FIND: <query>               purani chats me search: jo baat pehle hui thi wo dhoondo (chat history ka full-text search)\n"
-    "KUN_WACONNECT: <phone>             connect a WhatsApp number: starts the bridge and the pairing code arrives in the Telegram chat\n"
+    "KUN_NEW: naya session            is chat ki purani baat-cheet bhool jao; context fresh ho jaata hai\n"
+    "MCP server mode: python3 -m kun.mcpserver  kun ko kisi doosre AI tool me MCP tools ki tarah jodo (stdio); kun_shell sirf KUN_MCP_SHELL=1 par\n"
+    "Discord channel: DISCORD_BOT_TOKEN set karo, bot khud discord pe sunne lagta hai (discord.py pehle install karna hota hai)\n"    "KUN_WACONNECT: <phone>             connect a WhatsApp number: starts the bridge and the pairing code arrives in the Telegram chat\n"
     "KUN_MCPLIST: [server]             MCP servers ke tools list karo (config: ~/.kun/mcp_servers.json); server name khali ho to sab dikhte hain\n"
     "KUN_MCP: <server> <tool> [json]   kisi MCP server ka tool chalao; json args optional (na do to {'text': args})\n"
     "KUN_REPO: <git-url ya local-path> kisi bhi repo ko clone karke padho: structure, languages, README aur absorb plan; clone path report me hota hai, KUN_READ se files padho\n"
@@ -991,6 +993,11 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                             "user" if role == "user" else "kun",
                             str(text)[:180]))
                     result = "\n".join(flines)
+            elif kind == "KUN_NEW":
+                history.clear(_hist_key(chat_id))
+                agent.audit.record("session.reset", {"chat": chat_id})
+                result = ("naya session shuru: is chat ki purani baat-cheet "
+                          "bhool gaya, context saaf hai")
             elif kind == "KUN_SUBTASK":
                 if not _is_owner(chat_id):
                     result = "sub-agent sirf owner ke liye allowed hai"
@@ -1680,6 +1687,15 @@ def main() -> None:
     print(f"KUN runner up: @{me.get('username')}", flush=True)
     raw_handler = make_handler(agent, llm)
     handler = make_send_hook(tg)(raw_handler)
+    if env.get("DISCORD_BOT_TOKEN"):
+        def discord_loop() -> None:
+            try:
+                from .channels.discord import DiscordChannel
+                _dc = DiscordChannel(str(env["DISCORD_BOT_TOKEN"]))
+                _dc.run_forever(make_send_hook(_dc)(raw_handler), audit=agent.audit)
+            except Exception as exc:  # noqa: BLE001 - discord optional channel hai
+                print(f"KUN discord start nahi hua: {exc}", flush=True)
+        threading.Thread(target=discord_loop, daemon=True).start()
     if env.get("KUN_PANEL_PORT"):
         try:
             from .panel import serve_panel

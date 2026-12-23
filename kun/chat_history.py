@@ -118,6 +118,21 @@ class ChatHistory:
             os.replace(tmp, self.summary_path)
         return True
 
+    def clear(self, chat_id: Any) -> None:
+        """Is chat ka poora history + summary mita do (naya session, KUN_NEW)."""
+        key = str(chat_id)
+        with self._lock:
+            chats = self._load()
+            chats.pop(key, None)
+            self._save(chats)
+            summaries = self._load_summary()
+            summaries.pop(key, None)
+            os.makedirs(os.path.dirname(self.summary_path) or ".", exist_ok=True)
+            tmp = self.summary_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(summaries, fh, ensure_ascii=False)
+            os.replace(tmp, self.summary_path)
+
     def add(self, chat_id: Any, user: str, assistant: str) -> None:
         with self._lock:
             chats = self._load()
