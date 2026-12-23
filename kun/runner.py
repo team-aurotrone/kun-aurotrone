@@ -16,6 +16,7 @@ import os
 import re
 import shlex
 import subprocess
+from urllib import parse as urlparse
 import threading
 import time
 from typing import Any
@@ -570,8 +571,21 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
         # pre-fetch any links so plain questions get page content without a round-trip
         wants_ss = any(word in stripped.lower() for word in ("ss ", "screenshot", "ss do", "ss bhejo"))
         for url in find_urls(stripped)[:2]:
+            host = urlparse.urlparse(url).netloc.lower()
+            is_video = any(pat in host for pat in ("youtube.com", "youtu.be", "instagram.com", "facebook.com", "tiktok.com"))
+            if is_video:
+                try:  # video/reel links ko pehle yt-dlp se transcript padho, warna page ka text
+                    from .learner import get_video_transcript
+                    _tr = get_video_transcript(url)
+                    context.append({
+                        "role": "system",
+                        "content": f"Video {url} transcript (pehle 3000 chars):\n{_tr[:3000]}\nIska jawab user ke message ke hisaab se do.",
+                    })
+                    continue
+                except Exception:  # noqa: BLE001 - transcript fail: page text ka fallback niche
+                    pass
             try:
-                page = fetch_url(url)
+                page = fetch_url(url, timeout=12)
                 context.append({
                     "role": "system",
                     "content": f"Webpage {url} (title: {page['title']}):\n{page['text'][:3000]}",
