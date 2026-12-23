@@ -55,6 +55,33 @@ def _fmt_activity(entries) -> list[dict]:
     return out
 
 
+def _chat_html(token: str) -> str:
+    """Chat GUI: poora conversation view, /api/cmd pe chalta hai."""
+    return """<!doctype html><html><head><meta charset='utf-8'><title>KUN chat</title><style>
+body{background:#0d1117;color:#c9d1d9;font-family:ui-monospace,monospace;margin:0}
+#bar{background:#161b22;border-bottom:1px solid #30363d;padding:10px 16px;font-size:14px}
+#log{padding:16px;height:calc(100vh - 118px);overflow-y:auto}
+.msg{margin:8px 0;max-width:78%;padding:8px 12px;border-radius:10px;white-space:pre-wrap;word-wrap:break-word}
+.me{background:#238636;color:#fff;margin-left:auto}
+.kun{background:#161b22;border:1px solid #30363d}
+#in{position:fixed;bottom:0;left:0;right:0;background:#161b22;border-top:1px solid #30363d;display:flex;padding:10px}
+#t{flex:1;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:8px}
+button{background:#238636;color:#fff;border:none;border-radius:6px;padding:8px 16px;margin-left:8px}
+</style></head><body>
+<div id='bar'>KUN chat — token: <input id='tok' size='28' placeholder='panel token'> <span id='st'></span></div>
+<div id='log'><div class='msg kun'>Namaste! Main KUN hoon — yahin baat karo, wahi sab kaam karunga jo Telegram pe karta hoon.</div></div>
+<div id='in'><input id='t' placeholder='KUN se baat karo...' onkeydown="if(event.key=='Enter')send()">
+<button onclick='send()'>Send</button></div>
+<script>
+function add(who,text){var d=document.createElement('div');d.className='msg '+(who=='me'?'me':'kun');d.textContent=text;document.getElementById('log').appendChild(d);d.scrollIntoView();}
+function send(){var tok=document.getElementById('tok').value.trim();if(!tok){document.getElementById('st').textContent='token daalo';return}
+var t=document.getElementById('t').value.trim();if(!t)return;add('me',t);document.getElementById('t').value='';
+fetch('/api/cmd?token='+tok,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd:t})})
+.then(function(r){return r.json()}).then(function(j){add('kun',j.reply||j.error||'(khaali)')})
+.catch(function(e){add('kun','error: '+e)});}
+</script></body></html>"""
+
+
 def _page_html(token: str) -> str:
     return f"""<!doctype html><html><head><meta charset='utf-8'>
 <title>KUN panel</title><style>
@@ -147,6 +174,9 @@ def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int,
                 return
             if path == "/":
                 self._send(200, _page_html(token).encode("utf-8"))
+                return
+            if path == "/chat":
+                self._send(200, _chat_html(token).encode("utf-8"))
                 return
             if path == "/api/status":
                 stats: dict = {}

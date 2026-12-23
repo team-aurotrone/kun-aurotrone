@@ -86,6 +86,8 @@ SYSTEM_PROMPT = (
     "MCP server mode: python3 -m kun.mcpserver  kun ko kisi doosre AI tool me MCP tools ki tarah jodo (stdio); kun_shell sirf KUN_MCP_SHELL=1 par\n"
     "Discord channel: DISCORD_BOT_TOKEN set karo, bot khud discord pe sunne lagta hai (discord.py pehle install karna hota hai)\n"
     "KUN_HUB: list | search <q> | install <naam> | remove <naam>  plugin/skill hub: ready skills install karo (install se pehle KUN_ASK se user ki haan lo)\n"
+    "KUN_PROJECT: list | off | new <naam> <folder> | <naam> [folder] | use <naam>  project workspace: active project ke folder me shell kaam chalte hain\n"
+    "KUN_PROFILE: list | off | set <naam> <persona> | <naam>  agent profile/persona switch karo (prompt har chat me jaata hai)\n"
     "KUN_WACONNECT: <phone>             connect a WhatsApp number: starts the bridge and the pairing code arrives in the Telegram chat\n"
     "KUN_MCPLIST: [server]             MCP servers ke tools list karo (config: ~/.kun/mcp_servers.json); server name khali ho to sab dikhte hain\n"
     "KUN_MCP: <server> <tool> [json]   kisi MCP server ka tool chalao; json args optional (na do to {'text': args})\n"
@@ -503,6 +505,8 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
     workers = WorkerRegistry(os.path.join(state_dir, "kun_workers.json"))
     from .searchlog import SearchLog
     slog = SearchLog(os.path.join(state_dir, "kun_search.db"))
+    from .projects import active_workdir, project_action
+    from .profiles import active_prompt, profile_action
     _pending: dict[int, dict[str, str]] = {}  # chat_id -> {"orig": <the paused request>}
 
     plugins: dict[str, dict] = {}
@@ -763,6 +767,9 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
         instructions_text = _load_instructions()
         if instructions_text:
             context.append({"role": "system", "content": f"Owner ki custom instructions (chat me di gayi, HAMESHA follow karo):\n{instructions_text}"})
+        prof = active_prompt(state_dir)
+        if prof:
+            context.append({"role": "system", "content": "Active agent profile (persona) - isko follow karo:\n" + prof})
         summary = history.get_summary(_hist_key(chat_id))
         if summary:
             context.append({"role": "system", "content": (
@@ -791,7 +798,8 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                          "KUN_GOAL", "KUN_SANDBOX", "KUN_VAULT", "KUN_EGRESS",
                          "KUN_NODE", "KUN_DEPLOY", "KUN_VEDIT", "KUN_SKILL",
                          "KUN_CHANNELS",
-                         "KUN_IMG", "KUN_POLL", "KUN_FIND", "KUN_HUB"}
+                         "KUN_IMG", "KUN_POLL", "KUN_FIND", "KUN_HUB",
+                         "KUN_PROJECT", "KUN_PROFILE"}
                     or kind in plugins) and not _is_owner(chat_id):
                 if not _owner_list():
                     result = ("server actions fail-closed band hain: KUN_OWNERS set nahi hai. "
@@ -803,7 +811,11 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 continue
             context.append({"role": "assistant", "content": reply})
             if kind == "KUN_RUN":
-                result = run_shell(arg or "")
+                wd = active_workdir(state_dir)
+                cmd_txt = arg or ""
+                if wd:
+                    cmd_txt = "cd %s && %s" % (shlex.quote(wd), cmd_txt)
+                result = run_shell(cmd_txt)
             elif kind == "KUN_INSTALL":
                 result = run_shell(f"pip install -q --break-system-packages {shlex.quote(arg or '')}", timeout=300)
             elif kind == "KUN_FETCH":
@@ -1013,6 +1025,10 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
             elif kind == "KUN_HUB":
                 from .hub import dispatch as _hub
                 result = _hub(arg or "")
+            elif kind == "KUN_PROJECT":
+                result = project_action(arg or "", state_dir)
+            elif kind == "KUN_PROFILE":
+                result = profile_action(arg or "", state_dir)
             elif kind == "KUN_SUBTASK":
                 if not _is_owner(chat_id):
                     result = "sub-agent sirf owner ke liye allowed hai"
