@@ -63,7 +63,7 @@ SYSTEM_PROMPT = (
     "KUN_REMIND: <spec>: <task>         one-shot reminder ya job: after 30m / at 21:30\n"
     "Skills: ~/.kun/skills/ me .md files auto-load hoti hain tumhare context me. Nayi seekhi hui ability wahan KUN_WRITE se .md bana do (pehli line: ye skill kya karti hai)\n"
     "KUN_GOAL: <goal>                 autonomy loop chalu karo: khud steps me todega, chalayega, verify karega, fail par alag tarika se retry (max 3 baar), risky step (payment/delete/send) par approval maang ke rukega. KUN_GOALS: open goals ki status. Approval user 'haan/nahi' se deta hai\n"
-    "KUN_SANDBOX: run <lang>: <code> | file <path> | lint <path> | map <dir>  alag sandbox me code chalao (network band, limits ke sath), lint diagnostics, repo ka repomap\n"
+    "KUN_SANDBOX: run <lang>: <code> | file <path> | lint <path> | map <dir> | docker <cmd>  alag sandbox me code chalao (docker = poora container, network band) (network band, limits ke sath), lint diagnostics, repo ka repomap\n"
     "KUN_VAULT: set <name> <value> | get <name> | del <name> | list  secrets encrypted vault me rakho; values kabhi reply me repeat mat karo\n"
     "KUN_EGRESS: allow <domain> | deny <domain> | on | off | status  egress guard: kaun se domain bahar ja sakte hain; on par allowlist enforce hoti hai\n"
     "KUN_NODE: pair <name> | confirm <code> | list | remove <id>  doosri machine ko pair karo (node host), token + heartbeat registry\n"

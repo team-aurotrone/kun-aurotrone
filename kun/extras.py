@@ -29,6 +29,10 @@ def sandbox_action(arg: str) -> str:
     if mode == "file" and len(parts) >= 2:
         ok, out = _sb.run_file_in_sandbox(parts[1].strip())
         return ("sandbox pass ✅\n" if ok else "sandbox fail ❌\n") + out[:3500]
+    if mode == "docker" and len(parts) >= 2:
+        from . import dockerbox
+        ok, out = dockerbox.docker_run(parts[1].strip())
+        return ("docker sandbox pass ✅\n" if ok else "docker sandbox fail ❌\n") + (out or "")[:3500]
     if mode == "lint" and len(parts) >= 2:
         ok, out = _sb.lint_path(parts[1].strip())
         base = "lint clean ✅" if ok else "lint issues ❌"
