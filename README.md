@@ -19,6 +19,8 @@ That's the whole install.
 
 - **Telegram first-class** - Kun lives in a Telegram chat. Message it like a
   person; it works in the background and reports back.
+- **Web chat** - token-protected web chat on the panel: same brain as Telegram,
+  chat history saved, async jobs so long tasks do not block the browser.
 - **Real browser** - a headless Chromium the agent drives step by step: open
   pages, click, fill forms, screenshot, log in. Missing engine? Kun installs
   its own.
@@ -31,8 +33,18 @@ That's the whole install.
 - **Vision** - reads images you send (local or API vision models).
 - **Schedules** - recurring jobs, reminders, and follow-ups that fire without
   you.
-- **Multi-agent standby** - run several Kun nodes; one leads, the rest stand
-  by, with automatic takeover.
+- **Multi-agent** - background worker agents (`KUN_TASKS: spawn`) plus
+  standby nodes: several Kun instances, one leads, the rest wait with
+  automatic takeover.
+- **Channels** - Telegram, Discord, WhatsApp bridge (`kun/wa`, pairing-code
+  flow), and the web panel. One brain, every surface.
+- **Projects & profiles** - `KUN_PROJECT` pins a working folder per project;
+  `KUN_PROFILE` switches the bot's personality (coder, teacher, ...).
+- **Sandbox** - `KUN_SANDBOX: docker <cmd>` runs commands in a network-isolated
+  container with memory/cpu caps; a built-in shell sandbox falls back when
+  Docker is not there.
+- **Skills hub** - `KUN_HUB: list` browses and installs ready skills from
+  `hub.json`; `skill-creator` lets Kun write its own new skills.
 - **Plugins & skills** - drop Python plugins or skill files into folders and
   Kun picks them up.
 - **MCP** - attach any MCP server and its tools become Kun's tools.

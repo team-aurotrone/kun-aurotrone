@@ -18,7 +18,7 @@ from .memory import Memory
 from .schedules import Scheduler
 from .voice import Voice
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 class KunAgent:

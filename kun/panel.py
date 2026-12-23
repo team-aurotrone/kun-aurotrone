@@ -21,6 +21,59 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 _STARTED = time.time()
 _LAST_REPLIES: list[dict] = []  # newest last: {"q": ..., "a": ...}
 _LOCK = threading.Lock()
+_JOBS: dict[str, dict] = {}  # web chat jobs: id -> {"status","reply","started"}
+_JOBS_LOCK = threading.Lock()
+_WEB_HISTORY = "web_chat.jsonl"  # state_dir me: {"who","text","t"} rows
+
+
+def _web_log(state_dir: str, who: str, text: str) -> None:
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        with open(os.path.join(state_dir, _WEB_HISTORY), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"who": who, "text": text[:4000],
+                                 "t": time.strftime("%Y-%m-%d %H:%M:%S")},
+                                ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _web_history(state_dir: str, limit: int = 60) -> list[dict]:
+    rows: list[dict] = []
+    try:
+        with open(os.path.join(state_dir, _WEB_HISTORY), "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line:
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError:
+                        continue
+    except OSError:
+        return []
+    return rows[-limit:]
+
+
+def _job_new() -> tuple[str, dict]:
+    jid = secrets.token_urlsafe(8)
+    job = {"status": "running", "reply": "", "started": time.time()}
+    with _JOBS_LOCK:
+        _JOBS[jid] = job
+        now = time.time()
+        for k in [k for k, v in _JOBS.items() if now - v["started"] > 3600]:
+            _JOBS.pop(k, None)
+        while len(_JOBS) > 100:
+            _JOBS.pop(next(iter(_JOBS)))
+    return jid, job
+
+
+def _job_run(jid: str, job: dict, raw_handler, owner_chat: int, message: str,
+             state_dir: str) -> None:
+    try:
+        reply = str(raw_handler(owner_chat, message) or "")
+        job["status"], job["reply"] = "done", reply[:6000]
+    except Exception as exc:  # noqa: BLE001 - job fail is data, not a crash
+        job["status"], job["reply"] = "error", f"error: {exc}"
+    _web_log(state_dir, "kun", job["reply"])
 
 
 def _token(state_dir: str, env: dict) -> str:
@@ -56,29 +109,88 @@ def _fmt_activity(entries) -> list[dict]:
 
 
 def _chat_html(token: str) -> str:
-    """Chat GUI: poora conversation view, /api/cmd pe chalta hai."""
-    return """<!doctype html><html><head><meta charset='utf-8'><title>KUN chat</title><style>
-body{background:#0d1117;color:#c9d1d9;font-family:ui-monospace,monospace;margin:0}
-#bar{background:#161b22;border-bottom:1px solid #30363d;padding:10px 16px;font-size:14px}
-#log{padding:16px;height:calc(100vh - 118px);overflow-y:auto}
-.msg{margin:8px 0;max-width:78%;padding:8px 12px;border-radius:10px;white-space:pre-wrap;word-wrap:break-word}
-.me{background:#238636;color:#fff;margin-left:auto}
-.kun{background:#161b22;border:1px solid #30363d}
-#in{position:fixed;bottom:0;left:0;right:0;background:#161b22;border-top:1px solid #30363d;display:flex;padding:10px}
-#t{flex:1;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:8px}
-button{background:#238636;color:#fff;border:none;border-radius:6px;padding:8px 16px;margin-left:8px}
+    """Web chat: login gate, history, async jobs (poll), mobile friendly."""
+    return """<!doctype html>
+<html><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>KUN web</title><style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#c9d1d9;--accent:#238636}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif;margin:0;display:flex;flex-direction:column;height:100vh}
+#bar{background:var(--card);border-bottom:1px solid var(--line);padding:10px 14px;display:flex;gap:10px;align-items:center;font-size:14px;flex-shrink:0}
+#dot{width:8px;height:8px;border-radius:50%;background:#3fb950;display:inline-block}
+#log{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.msg{max-width:82%;padding:8px 12px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word;font-size:15px;line-height:1.45}
+.me{background:var(--accent);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.kun{background:var(--card);border:1px solid var(--line);align-self:flex-start;border-bottom-left-radius:4px}
+.meta{font-size:11px;color:#8b949e;margin-top:3px}
+.typing{color:#8b949e;font-style:italic}
+#in{display:flex;padding:10px;gap:8px;background:var(--card);border-top:1px solid var(--line);flex-shrink:0}
+#t{flex:1;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:15px}
+button{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+button:disabled{opacity:.5}
+#login{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;z-index:9}
+#login input{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px;width:280px;font-size:15px}
+#err{color:#f85149;font-size:13px}
 </style></head><body>
-<div id='bar'>KUN chat — token: <input id='tok' size='28' placeholder='panel token'> <span id='st'></span></div>
-<div id='log'><div class='msg kun'>Namaste! Main KUN hoon — yahin baat karo, wahi sab kaam karunga jo Telegram pe karta hoon.</div></div>
-<div id='in'><input id='t' placeholder='KUN se baat karo...' onkeydown="if(event.key=='Enter')send()">
-<button onclick='send()'>Send</button></div>
+<div id='login' style='display:none'>
+  <div style='font-size:20px;font-weight:600'>KUN web</div>
+  <div style='color:#8b949e'>Panel token daalo (panel_token file me hota hai)</div>
+  <input id='tok' placeholder='token' autocomplete='off'>
+  <button onclick='save()'>Open</button><div id='err'></div>
+</div>
+<div id='bar'><span id='dot'></span> KUN web <span id='st'></span></div>
+<div id='log'><div class='msg kun'>Namaste! Main KUN hoon — web pe bhi wahi sab kaam jo Telegram pe karta hoon.</div></div>
+<div id='in'><input id='t' placeholder='KUN se baat karo...' autocomplete='off'>
+<button id='b' onclick='send()'>Send</button></div>
 <script>
-function add(who,text){var d=document.createElement('div');d.className='msg '+(who=='me'?'me':'kun');d.textContent=text;document.getElementById('log').appendChild(d);d.scrollIntoView();}
-function send(){var tok=document.getElementById('tok').value.trim();if(!tok){document.getElementById('st').textContent='token daalo';return}
-var t=document.getElementById('t').value.trim();if(!t)return;add('me',t);document.getElementById('t').value='';
-fetch('/api/cmd?token='+tok,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd:t})})
-.then(function(r){return r.json()}).then(function(j){add('kun',j.reply||j.error||'(khaali)')})
-.catch(function(e){add('kun','error: '+e)});}
+var TOK='',POLL=null,BUSY=false;
+var log=document.getElementById('log');
+function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML}
+function add(who,text,when){
+  var w=document.createElement('div');w.className='msg '+who;w.textContent=text;
+  var box=document.createElement('div');box.style.display='flex';box.style.flexDirection='column';
+  box.style.maxWidth='82%';box.className='box-'+who;
+  if(who=='me')box.style.alignSelf='flex-end';
+  box.appendChild(w);
+  if(when){var m=document.createElement('div');m.className='meta';m.textContent=when;box.appendChild(m)}
+  log.appendChild(box);log.scrollTop=log.scrollHeight;return box}
+function gtok(){return localStorage.getItem('kun_tok')||new URLSearchParams(location.search).get('token')||''}
+function save(){TOK=document.getElementById('tok').value.trim();if(!TOK)return;
+  localStorage.setItem('kun_tok',TOK);document.getElementById('login').style.display='none';load()}
+function api(path,opts){return fetch(path+(path.includes('?')?'&':'?')+'token='+TOK,opts)}
+function load(){api('/api/history').then(function(r){return r.json()}).then(function(j){
+  if(j.error){showLogin();return}
+  (j.messages||[]).forEach(function(m){add(m.who,m.text,m.t)})}).catch(function(){})}
+function showLogin(){document.getElementById('login').style.display='flex'}
+function send(){
+  if(BUSY)return;var t=document.getElementById('t').value.trim();if(!t||!TOK)return;
+  add('me',t);var now=new Date();document.getElementById('t').value='';
+  BUSY=true;document.getElementById('b').disabled=true;
+  var ty=add('kun','soch raha hoon...');ty.firstChild.className='msg kun typing';
+  api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({message:t})})
+  .then(function(r){return r.json()})
+  .then(function(j){
+    if(j.error||!j.job){ty.firstChild.textContent='error: '+(j.error||'no job');BUSY=false;document.getElementById('b').disabled=false;return}
+    poll(ty,j.job)})
+  .catch(function(e){ty.firstChild.textContent='error: '+e;BUSY=false;document.getElementById('b').disabled=false})}
+function poll(ty,jid){
+  api('/api/chat/poll?job='+jid).then(function(r){return r.json()}).then(function(j){
+    if(j.status=='running'){POLL=setTimeout(function(){poll(ty,jid)},1200);return}
+    clearTimeout(POLL);POLL=null;
+    var now=new Date();
+    if(j.status=='done'){ty.firstChild.textContent=j.reply||'(khaali)';ty.firstChild.className='msg kun';addMeta(ty,now)}
+    else{ty.firstChild.textContent=j.reply||'error';ty.firstChild.className='msg kun'}
+    BUSY=false;document.getElementById('b').disabled=false})
+  .catch(function(e){ty.firstChild.textContent='error: '+e;ty.firstChild.className='msg kun';
+    BUSY=false;document.getElementById('b').disabled=false})}
+function addMeta(box,now){
+  var m=box.querySelector('.meta');if(!m){m=document.createElement('div');m.className='meta';box.appendChild(m)}
+  m.textContent=now.toLocaleTimeString()}
+document.getElementById('t').addEventListener('keydown',function(e){if(e.key=='Enter')send()});
+TOK=gtok();
+if(!TOK){showLogin()}else{localStorage.setItem('kun_tok',TOK);load()}
 </script></body></html>"""
 
 
@@ -205,6 +317,28 @@ def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int,
                 }
                 self._send(200, json.dumps(data).encode(), "application/json")
                 return
+            if path == "/api/history":
+                self._send(200, json.dumps({"messages": _web_history(state_dir)}).encode(),
+                           "application/json")
+                return
+            if path == "/api/chat/poll":
+                q = self.path.split("?", 1)
+                jid = ""
+                if len(q) == 2:
+                    for kv in q[1].split("&"):
+                        if kv.startswith("job="):
+                            jid = kv[4:]
+                job = _JOBS.get(jid)
+                if not job:
+                    self._send(404, json.dumps({"error": "job nahi mila"}).encode(),
+                               "application/json")
+                    return
+                if job["status"] == "running" and time.time() - job["started"] > 1800:
+                    job["status"], job["reply"] = "error", "timeout: kaam 30 min se zyada chala"
+                self._send(200, json.dumps({"status": job["status"],
+                                            "reply": job["reply"]}).encode(),
+                           "application/json")
+                return
             if path == "/api/activity":
                 try:
                     entries = _fmt_activity(agent.audit.tail(30))
@@ -270,6 +404,24 @@ def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int,
                 return
             if path == "/v1/chat/completions":
                 return self._openai_chat()
+            if path == "/api/chat":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    message = str(payload.get("message") or "").strip()
+                except Exception:  # noqa: BLE001
+                    message = ""
+                if not message:
+                    self._send(400, json.dumps({"error": "message khali hai"}).encode(),
+                               "application/json")
+                    return
+                jid, job = _job_new()
+                _web_log(state_dir, "me", message)
+                threading.Thread(target=_job_run, args=(jid, job, raw_handler,
+                                                        owner_chat, message, state_dir),
+                                 daemon=True, name="kun-webchat").start()
+                self._send(200, json.dumps({"job": jid}).encode(), "application/json")
+                return
             if path != "/api/cmd":
                 self._send(404, b"not found", "text/plain")
                 return

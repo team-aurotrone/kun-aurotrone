@@ -51,4 +51,5 @@ def test_tui_importable():
 def test_panel_chat_gui():
     from kun.panel import _chat_html
     html = _chat_html("tok123")
-    assert "/api/cmd" in html and "KUN chat" in html
+    # web chat v2: async job flow + history; /api/cmd compat test_web me hai
+    assert "/api/chat/poll" in html and "/api/chat" in html and "KUN web" in html
