@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import time
+import urllib.parse
 import urllib.request
 
 # (model path, payload builder) - NVIDIA NIM text-to-image endpoints
@@ -75,7 +76,6 @@ def generate(prompt: str, key, out: str | None = None,
                 last = "%s: %s" % (model.split("/")[-1], str(exc)[:160])
     # Fallback: pollinations.ai - bina key wala public rasta
     try:
-        import urllib.parse
         url = ("https://image.pollinations.ai/prompt/%s?width=1024&height=1024"
                "&nologo=true&seed=%d") % (urllib.parse.quote(prompt), int(time.time()) % 999999)
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0",
