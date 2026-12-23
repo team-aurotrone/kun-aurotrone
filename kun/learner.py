@@ -270,19 +270,30 @@ def _insta_embed_video(url: str, timeout: int = 60) -> str:
     code = m.group(1)
     ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
           "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
-    req = urllib.request.Request(
-        "https://www.instagram.com/reel/%s/embed/captioned/" % code,
-        headers={"User-Agent": ua})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        html = resp.read().decode("utf-8", "replace")
-    cands = re.findall(r'"video_url":"(https?:[^"]+?)"', html)
-    if not cands:
-        cands = re.findall(r'property="og:video:secure_url" content="([^"]+)"', html)
-    if not cands:
-        cands = re.findall(r'property="og:video" content="([^"]+)"', html)
+    embed_url = "https://www.instagram.com/reel/%s/embed/captioned/" % code
+    html = ""
+    try:  # pehle seedha embed page
+        req = urllib.request.Request(embed_url, headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            html = resp.read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - insta datacenter IP ko 429 deta hai
+        html = ""
+    if ".mp4" not in html:
+        try:  # 429 ho to jina reader ke IP se embed page le lo
+            jreq = urllib.request.Request(
+                "https://r.jina.ai/" + embed_url,
+                headers={"x-return-format": "html", "x-timeout": "30"})
+            with urllib.request.urlopen(jreq, timeout=timeout) as resp:
+                html = resp.read().decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            html = ""
+    flat = html.replace("\\", "")
+    cands = [c for c in re.findall(
+        r"""https?://[^\s"']+?\.mp4[^\s"']*|[^\s"']+\.mp4\?[^\s"']*""", flat)
+        if "cdninstagram" in c or "fbcdn" in c]
     if not cands:
         raise LearnerError("embed page se video nahi mili (reel private ya hata di gayi?)")
-    vurl = cands[0].replace("\u0026", "&").replace("\/", "/")
+    vurl = cands[0]
     out = "/tmp/kun_insta_%d.mp4" % int(time.time() * 1000)
     req2 = urllib.request.Request(vurl, headers={"User-Agent": ua,
                                                  "Referer": "https://www.instagram.com/"})
