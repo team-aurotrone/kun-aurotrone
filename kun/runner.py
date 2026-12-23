@@ -79,6 +79,9 @@ SYSTEM_PROMPT = (
     "khali baatein manaa hai: bina command ke promise nahi, sirf kiya hua kaam report hota hai\n"
     "Example - user: '5 min baad chai yaad dilana' -> tumhara POORA reply sirf ye hona chahiye: KUN_REMIND: after 5m: chai yaad dilana (action ke alawa koi aur text nahi)\n"
     "KUN_SAY: <text>                    turn text into a voice message\n"
+    "KUN_IMG: <prompt>               text se image bana ke photo bhejo (NVIDIA pe chalta hai; ban jaye to photo khud-ba-khud chat me aayegi)\n"
+    "KUN_POLL: sawaal | option 1 | option 2   Telegram poll bhejo (2 se 10 options; piped se alag karo)\n"
+    "KUN_FIND: <query>               purani chats me search: jo baat pehle hui thi wo dhoondo (chat history ka full-text search)\n"
     "KUN_WACONNECT: <phone>             connect a WhatsApp number: starts the bridge and the pairing code arrives in the Telegram chat\n"
     "KUN_MCPLIST: [server]             MCP servers ke tools list karo (config: ~/.kun/mcp_servers.json); server name khali ho to sab dikhte hain\n"
     "KUN_MCP: <server> <tool> [json]   kisi MCP server ka tool chalao; json args optional (na do to {'text': args})\n"
@@ -494,6 +497,8 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
         llm.on_usage = tracker.record  # every LLM call logs its tokens
     from .workers import WorkerRegistry
     workers = WorkerRegistry(os.path.join(state_dir, "kun_workers.json"))
+    from .searchlog import SearchLog
+    slog = SearchLog(os.path.join(state_dir, "kun_search.db"))
     _pending: dict[int, dict[str, str]] = {}  # chat_id -> {"orig": <the paused request>}
 
     plugins: dict[str, dict] = {}
@@ -771,7 +776,8 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                          "KUN_PLUGINS",
                          "KUN_GOAL", "KUN_SANDBOX", "KUN_VAULT", "KUN_EGRESS",
                          "KUN_NODE", "KUN_DEPLOY", "KUN_VEDIT", "KUN_SKILL",
-                         "KUN_CHANNELS"}
+                         "KUN_CHANNELS",
+                         "KUN_IMG", "KUN_POLL", "KUN_FIND"}
                     or kind in plugins) and not _is_owner(chat_id):
                 if not _owner_list():
                     result = ("server actions fail-closed band hain: KUN_OWNERS set nahi hai. "
@@ -953,6 +959,38 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 if os.path.isfile(target):
                     return "__FILE__" + target
                 result = f"file nahi mili: {target}"
+            elif kind == "KUN_IMG":
+                prompt_txt = (arg or "").strip()
+                if not prompt_txt:
+                    result = "image ka prompt do: KUN_IMG: <kya banana hai>"
+                else:
+                    try:
+                        from .imagine import generate as _imagine
+                        key = getattr(llm, "api_key", "") or (
+                            llm.api_keys[0] if getattr(llm, "api_keys", None) else "")
+                        img_path = _imagine(prompt_txt, key)
+                        return "__IMG__" + img_path + "\n" + prompt_txt[:900]
+                    except Exception as exc:  # noqa: BLE001
+                        result = f"image ban nahi payi: {exc}"
+            elif kind == "KUN_POLL":
+                parts = [pp.strip() for pp in (arg or "").split("|") if pp.strip()]
+                if len(parts) < 3:
+                    result = ("format: KUN_POLL: sawaal | option 1 | option 2 "
+                              "[ | option 3 ...] (2 se 10 options)")
+                else:
+                    return "__POLL__" + json.dumps({"q": parts[0], "opts": parts[1:10]})
+            elif kind == "KUN_FIND":
+                rows = slog.find(arg or "")
+                if not rows:
+                    result = "purani baat-cheet me kuch nahi mila (ya abhi tak log shuru nahi hua)"
+                else:
+                    flines = ["purani baat-cheet me %d match:" % len(rows)]
+                    for ts, chat, role, text in rows:
+                        flines.append("- [%s] %s: %s" % (
+                            time.strftime("%d %b %I:%M %p", time.localtime(float(ts))),
+                            "user" if role == "user" else "kun",
+                            str(text)[:180]))
+                    result = "\n".join(flines)
             elif kind == "KUN_SUBTASK":
                 if not _is_owner(chat_id):
                     result = "sub-agent sirf owner ke liye allowed hai"
@@ -1166,6 +1204,8 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
             except Exception:  # noqa: BLE001
                 pass
         reply = _scrubbed
+        slog.log(_hist_key(chat_id), "user", stripped)
+        slog.log(_hist_key(chat_id), "kun", reply)
         history.add(_hist_key(chat_id), stripped, reply)
         try:
             if history.maybe_compact(_hist_key(chat_id), llm):
@@ -1489,6 +1529,21 @@ def make_send_hook(tg: TelegramChannel):
                     return ""
                 except Exception as exc:  # noqa: BLE001
                     return f"file bhejne me dikkat: {exc}"
+            if isinstance(result, str) and result.startswith("__IMG__"):
+                payload = result[len("__IMG__"):].strip()
+                ipath, _, note = payload.partition("\n")
+                try:
+                    tg.send_photo(chat_id, ipath.strip(), caption=(note or "kun image")[:900])
+                    return ""
+                except Exception as exc:  # noqa: BLE001
+                    return f"image bhejne me dikkat: {exc} (file yahin hai: {ipath.strip()})"
+            if isinstance(result, str) and result.startswith("__POLL__"):
+                try:
+                    doc = json.loads(result[len("__POLL__"):].strip())
+                    tg.send_poll(chat_id, doc["q"], doc["opts"])
+                    return ""
+                except Exception as exc:  # noqa: BLE001
+                    return f"poll bhejne me dikkat: {exc}"
             return fix_identity(result) if isinstance(result, str) else result
         return hooked
     return wrap
@@ -1631,7 +1686,7 @@ def main() -> None:
 
             panel_token = serve_panel(
                 agent, state_dir=state_dir, env=env, raw_handler=raw_handler,
-                owner_chat=int(env.get("KUN_OWNER_CHAT") or 0),
+                owner_chat=int(env.get("KUN_OWNER_CHAT", llm=llm) or 0),
                 port=int(env["KUN_PANEL_PORT"]))
             agent.audit.record("panel.started", {"port": int(env["KUN_PANEL_PORT"])})
             print(f"KUN panel on :{int(env['KUN_PANEL_PORT'])} token={panel_token}",

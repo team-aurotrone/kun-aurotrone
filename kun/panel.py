@@ -104,7 +104,8 @@ refresh(); setInterval(refresh, 3000); setInterval(()=>{{
 </script></body></html>"""
 
 
-def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int):
+def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int,
+                llm=None):
     """Return an http handler class bound to this runner's bits."""
     token = _token(state_dir, env)
     allowed = {"GET", "POST", "HEAD"}
@@ -122,6 +123,10 @@ def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int):
                         tok = kv[6:]
             if not tok:
                 tok = self.headers.get("X-KUN-Token", "")
+            if not tok:
+                auth = self.headers.get("Authorization", "")
+                if auth.startswith("Bearer "):
+                    tok = auth[len("Bearer "):]
             return secrets.compare_digest(tok, token)
 
         def _send(self, code: int, body: bytes, ctype: str = "text/html") -> None:
@@ -196,11 +201,45 @@ def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int):
                     return
             self._send(404, b"not found", "text/plain")
 
+        def _openai_chat(self) -> None:
+            """OpenAI-compatible /v1/chat/completions (non-streaming)."""
+            if llm is None:
+                self._send(503, json.dumps({"error": "llm wired nahi hai"}).encode(),
+                           "application/json")
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                msgs = payload.get("messages") or []
+                if not isinstance(msgs, list) or not msgs:
+                    raise ValueError("messages list khali hai")
+            except Exception as exc:  # noqa: BLE001
+                self._send(400, json.dumps({"error": str(exc)}).encode(),
+                           "application/json")
+                return
+            try:
+                content = llm.chat(msgs, max_tokens=int(payload.get("max_tokens") or 1024))
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, json.dumps({"error": str(exc)[:300]}).encode(),
+                           "application/json")
+                return
+            doc = {"id": "chatcmpl-kun-%d" % int(time.time() * 1000),
+                   "object": "chat.completion", "created": int(time.time()),
+                   "model": os.environ.get("KUN_MODEL", "kun"),
+                   "choices": [{"index": 0, "finish_reason": "stop",
+                                "message": {"role": "assistant",
+                                            "content": str(content)}}],
+                   "usage": {"prompt_tokens": 0, "completion_tokens": 0,
+                             "total_tokens": 0}}
+            self._send(200, json.dumps(doc).encode(), "application/json")
+
         def do_POST(self):
             path = self.path.split("?", 1)[0]
             if not self._authed():
                 self._send(401, b"unauthorized", "text/plain")
                 return
+            if path == "/v1/chat/completions":
+                return self._openai_chat()
             if path != "/api/cmd":
                 self._send(404, b"not found", "text/plain")
                 return
@@ -229,9 +268,10 @@ def make_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int):
 
 
 def serve_panel(agent, state_dir: str, env: dict, raw_handler, owner_chat: int,
-                port: int = 8790) -> str:
+                port: int = 8790, llm=None) -> str:
     """Start the panel on a daemon thread; returns the token."""
-    handler_cls, token = make_panel(agent, state_dir, env, raw_handler, owner_chat)
+    handler_cls, token = make_panel(agent, state_dir, env, raw_handler, owner_chat,
+                                    llm=llm)
     server = ThreadingHTTPServer((os.environ.get("KUN_PANEL_HOST", "127.0.0.1"), port), handler_cls)
     threading.Thread(target=server.serve_forever, daemon=True,
                      name="kun-panel").start()

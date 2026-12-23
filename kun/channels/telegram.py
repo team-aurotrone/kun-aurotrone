@@ -122,6 +122,13 @@ class TelegramChannel:
     def send_document(self, chat_id: int, path: str, caption: str = "") -> dict[str, Any]:
         return self._send_media("sendDocument", "document", chat_id, path, caption)
 
+    def send_poll(self, chat_id: int, question: str,
+                  options: list[str]) -> dict[str, Any]:
+        return self._call("sendPoll", {"chat_id": chat_id,
+                                       "question": (question or "")[:300],
+                                       "options": [(o or "")[:100] for o in (options or [])[:10]],
+                                       "is_anonymous": False})
+
     def _send_media(self, method: str, field: str, chat_id: int, path: str,
                     caption: str = "") -> dict[str, Any]:
         import json
