@@ -246,6 +246,56 @@ def download_video(url: str, timeout: int = 100, max_mb: int = 80) -> str:
                 os.remove(out)
             except OSError:
                 pass
+        if "instagram.com" in url.lower():
+            try:  # yt-dlp ko insta login maangta hai: embed page se seedha mp4
+                return _insta_embed_video(url, timeout=60)
+            except Exception:  # noqa: BLE001 - embed bhi fail: asli error hi batao
+                pass
         raise LearnerError(
             "video download nahi hui (" + (proc.stderr.strip()[-160:] or "yt-dlp fail") + ")")
+    return out
+
+
+def _insta_embed_video(url: str, timeout: int = 60) -> str:
+    """Insta reel bina login: embed/captioned page se direct mp4 nikaalo.
+
+    yt-dlp ko instagram aksar login maangta hai; public reels ka embed page
+    (…/embed/captioned/) video ka direct URL de deta hai, wahi se download.
+    """
+    import time
+
+    m = re.search(r"/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)", url or "")
+    if not m:
+        raise LearnerError("insta shortcode nahi mila")
+    code = m.group(1)
+    ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+    req = urllib.request.Request(
+        "https://www.instagram.com/reel/%s/embed/captioned/" % code,
+        headers={"User-Agent": ua})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        html = resp.read().decode("utf-8", "replace")
+    cands = re.findall(r'"video_url":"(https?:[^"]+?)"', html)
+    if not cands:
+        cands = re.findall(r'property="og:video:secure_url" content="([^"]+)"', html)
+    if not cands:
+        cands = re.findall(r'property="og:video" content="([^"]+)"', html)
+    if not cands:
+        raise LearnerError("embed page se video nahi mili (reel private ya hata di gayi?)")
+    vurl = cands[0].replace("\u0026", "&").replace("\/", "/")
+    out = "/tmp/kun_insta_%d.mp4" % int(time.time() * 1000)
+    req2 = urllib.request.Request(vurl, headers={"User-Agent": ua,
+                                                 "Referer": "https://www.instagram.com/"})
+    with urllib.request.urlopen(req2, timeout=timeout) as resp, open(out, "wb") as fh:
+        while True:
+            chunk = resp.read(1 << 16)
+            if not chunk:
+                break
+            fh.write(chunk)
+    if os.path.getsize(out) < 10_000:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+        raise LearnerError("insta embed video khaali mili")
     return out
