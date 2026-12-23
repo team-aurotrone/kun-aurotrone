@@ -1740,7 +1740,8 @@ def main() -> None:
 
             panel_token = serve_panel(
                 agent, state_dir=state_dir, env=env, raw_handler=raw_handler,
-                owner_chat=int(env.get("KUN_OWNER_CHAT", llm=llm) or 0),
+                owner_chat=int(env.get("KUN_OWNER_CHAT", 0) or 0),
+                llm=llm,
                 port=int(env["KUN_PANEL_PORT"]))
             agent.audit.record("panel.started", {"port": int(env["KUN_PANEL_PORT"])})
             print(f"KUN panel on :{int(env['KUN_PANEL_PORT'])} token={panel_token}",
