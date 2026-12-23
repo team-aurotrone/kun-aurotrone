@@ -88,6 +88,7 @@ SYSTEM_PROMPT = (
     "KUN_HUB: list | search <q> | install <naam> | remove <naam>  plugin/skill hub: ready skills install karo (install se pehle KUN_ASK se user ki haan lo)\n"
     "KUN_PROJECT: list | off | new <naam> <folder> | <naam> [folder] | use <naam>  project workspace: active project ke folder me shell kaam chalte hain\n"
     "KUN_PROFILE: list | off | set <naam> <persona> | <naam>  agent profile/persona switch karo (prompt har chat me jaata hai)\n"
+    "KUN_TASKS: spawn <naam> <kaam> | list | result <naam> | kill <naam>  multi-agent: kaam chhote worker agents ko background me baant do, result baad me lo\n"
     "KUN_WACONNECT: <phone>             connect a WhatsApp number: starts the bridge and the pairing code arrives in the Telegram chat\n"
     "KUN_MCPLIST: [server]             MCP servers ke tools list karo (config: ~/.kun/mcp_servers.json); server name khali ho to sab dikhte hain\n"
     "KUN_MCP: <server> <tool> [json]   kisi MCP server ka tool chalao; json args optional (na do to {'text': args})\n"
@@ -492,6 +493,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
     """One message in, one reply out. Tool actions loop until a final answer."""
     state_dir = os.path.expanduser(os.environ.get("KUN_STATE", "~/.kun/state"))
     from .autonomy import Autonomy
+    from .subagents import subagents_action
     from .extras import (channels_action, deploy_action, egress_action,
                          node_action, sandbox_action, skill_action,
                          vedit_action, vault_action)
@@ -799,7 +801,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                          "KUN_NODE", "KUN_DEPLOY", "KUN_VEDIT", "KUN_SKILL",
                          "KUN_CHANNELS",
                          "KUN_IMG", "KUN_POLL", "KUN_FIND", "KUN_HUB",
-                         "KUN_PROJECT", "KUN_PROFILE"}
+                         "KUN_PROJECT", "KUN_PROFILE", "KUN_TASKS"}
                     or kind in plugins) and not _is_owner(chat_id):
                 if not _owner_list():
                     result = ("server actions fail-closed band hain: KUN_OWNERS set nahi hai. "
@@ -1027,6 +1029,11 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 result = _hub(arg or "")
             elif kind == "KUN_PROJECT":
                 result = project_action(arg or "", state_dir)
+            elif kind == "KUN_TASKS":
+                result = subagents_action(os.path.join(state_dir, "kun_subagents.json"),
+                                          arg or "", llm=llm, run_shell=run_shell,
+                                          parse_action=parse_action,
+                                          system_prompt=SYSTEM_PROMPT)
             elif kind == "KUN_PROFILE":
                 result = profile_action(arg or "", state_dir)
             elif kind == "KUN_SUBTASK":
