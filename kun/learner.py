@@ -233,6 +233,11 @@ def download_video(url: str, timeout: int = 100, max_mb: int = 80) -> str:
     if shutil.which("yt-dlp") is None:
         subprocess.run(["python3", "-m", "pip", "install", "--quiet",
                         "--break-system-packages", "yt-dlp"], check=False, timeout=600)
+    if "instagram.com" in url.lower():  # yt-dlp insta pe 429/login deta hai:
+        try:                            # pehle hi embed route try karo
+            return _insta_embed_video(url, timeout=60)
+        except Exception:  # noqa: BLE001 - embed fail: yt-dlp akhri koshish
+            pass
     out = "/tmp/kun_link_video_%d.mp4" % int(time.time() * 1000)
     proc = subprocess.run(
         ["yt-dlp", "--no-playlist", "-f",

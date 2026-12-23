@@ -628,18 +628,28 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 host = urlparse.urlparse(u).netloc.lower()
                 is_video = any(pat in host for pat in ("youtube.com", "youtu.be", "instagram.com", "facebook.com", "tiktok.com"))
                 if is_video:
+                    _is_insta = "instagram.com" in host
                     _tr = ""
-                    try:  # captions saste hain, pehle ye padho
-                        from .learner import get_video_transcript
-                        _tr = get_video_transcript(u, timeout=60)
-                    except Exception:  # noqa: BLE001 - transcript fail: download try karo
-                        pass
+                    if not _is_insta:  # insta pe transcript yt-dlp ko hi
+                        try:           # 60s kha jata hai: seedha download
+                            from .learner import get_video_transcript
+                            _tr = get_video_transcript(u, timeout=60)
+                        except Exception:  # noqa: BLE001
+                            pass
                     _vp = ""
                     try:  # asli video dekho: download karke frames + audio padho
                         from .learner import download_video
                         _vp = download_video(u, timeout=100)
-                    except Exception:  # noqa: BLE001 - download fail: captions/page fallback niche
-                        pass
+                    except Exception as _exc:  # noqa: BLE001
+                        if _is_insta:  # login wall ka page LLM ko mat do:
+                            with _pf_lock:  # wo "login maanga" bolta hai
+                                _pf_results[u] = (
+                                    "video",
+                                    "Video download nahi ho payi: %s. User ko "
+                                    "saaf batao ki ye video/reel is tarah se "
+                                    "nahi khuli (login/private ho sakti hai); "
+                                    "screenshot ya file bhejne ko kaho." % str(_exc)[-140:])
+                            return
                     if _tr or _vp:
                         with _pf_lock:
                             _pf_results[u] = ("video", _tr, _vp)
