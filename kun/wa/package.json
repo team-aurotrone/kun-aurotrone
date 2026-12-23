@@ -1,0 +1,11 @@
+{
+  "name": "kun-wa-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "In-repo WhatsApp bridge: Baileys client that relays WA messages to the kun panel API and sends replies back.",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.16",
+    "pino": "^9.6.0"
+  }
+}

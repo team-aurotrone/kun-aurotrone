@@ -120,6 +120,14 @@ BLOCKED_FRAGMENTS = (
 )
 
 
+def _wa_bridge_cmd() -> str:
+    """WhatsApp bridge launcher: repo ke andar kun/wa pehle, warna legacy ~/kun-wa."""
+    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wa", "start_wa.sh")
+    if os.path.exists(local):
+        return local
+    return os.path.expanduser("~/kun-wa/start_wa.sh")
+
+
 def _shell_block_reason(cmd: str) -> str | None:
     """None = command chal jayegi, warna block ka reason.
 
@@ -967,7 +975,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                     run_shell(
                         "pkill -f 'wa_bridge[.]mjs' 2>/dev/null; "
                         "pkill -f 'start_wa[.]sh' 2>/dev/null; sleep 1; "
-                        f"KUN_WA_PAIR_PHONE={phone} setsid nohup $HOME/kun-wa/start_wa.sh "
+                        f"KUN_WA_PAIR_PHONE={phone} setsid nohup {shlex.quote(_wa_bridge_cmd())} "
                         ">> $HOME/.kun/wa_bridge.log 2>&1 & disown",
                         timeout=15,
                     )
