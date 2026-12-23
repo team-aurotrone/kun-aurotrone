@@ -590,6 +590,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
 
         # pre-fetch any links so plain questions get page content without a round-trip
         wants_ss = any(word in stripped.lower() for word in ("ss ", "screenshot", "ss do", "ss bhejo"))
+        _ss_url = ""
         _pf_urls = find_urls(stripped)[:2]
         _pf_results: dict[str, tuple[str, str]] = {}
         if _pf_urls:  # links parallel padho: ek bhi link pe bot jama na ho
@@ -610,10 +611,10 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 try:
                     page = fetch_url(u, timeout=10)
                     with _pf_lock:
-                        _pf_results[u] = ("page", f"Webpage {u} (title: {page['title']}):\n{page['text'][:3000]}")
+                        _pf_results[u] = ("page", f"Webpage {u} (title: {page['title']}):\n{page['text'][:9000]}")
                 except WebToolError as exc:
                     with _pf_lock:
-                        _pf_results[u] = ("page", f"Webpage {u} could not be fetched: {exc}")
+                        _pf_results[u] = ("page", f"Webpage {u} could not be fetched: {exc}. Model: jawab dene se pehle KUN_BROWSER: {u} try karo")
 
             _pf_threads = []
             for _u in _pf_urls:
@@ -627,12 +628,12 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 if _kind == "video":
                     context.append({
                         "role": "system",
-                        "content": f"Video {_u} transcript (pehle 3000 chars):\n{_content[:3000]}\nIska jawab user ke message ke hisaab se do.",
+                        "content": f"Video {_u} transcript (pehle 6000 chars):\n{_content[:6000]}\nIska jawab user ke message ke hisaab se do.",
                     })
                 elif _content:
                     context.append({"role": "system", "content": _content})
                     if wants_ss and "could not be fetched" not in _content:
-                        return "__SCREENSHOT__" + _u
+                        _ss_url = _u
 
         recalled = agent.memory.recall(stripped, limit=5)
         if recalled:
@@ -653,6 +654,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
             f"Real-time data: abhi ka exact time hai {now_text}. "
             "Time/date wale sawaal me isi ka use kar. Chalta-firta web data chahiye to KUN_FETCH ya KUN_RUN (curl) use kar.")})
         _wa_words = ("whatsapp", "wa pr", "wa pe", "wa se", "wa me", "wa par", "pair",
+                     "pairing", "link device", "link devices", "linkwith",
                      "qr", "phone", "number", "linked")
         if any(w in stripped.lower() for w in _wa_words):
             try:
@@ -669,13 +671,16 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
             "Kaam karne ke rules: "
             "1) Code hamesha KUN_WRITE se file me likho, phir KUN_READ se khud verify karo; "
             "chat me sirf chhota summary + file path do, poora code chat me paste nahi. "
-            "2) News/summary ya kisi site ka jawab dete waqt source ka URL bhi do "
-            "(KUN_FETCH me URL argument me hota hai). "
+            "2) Link/website/video ka content upar diya gaya hai: usse achhi tarah padh kar detailed, structured jawab do "
+            "— ye kya hai, kisne banaya/kis company ka, main features ya khaas baatein, user ke sawaal ka seedha jawab, "
+            "end me source ka URL. Kam se kam 4-6 achhi line; user ne 'short' na bola to jaldi me chhota mat kaato. "
+            "Content kam lage ya page khaali lage to KUN_BROWSER: <url> se khud khol kar aur padho. "
+            "Sirf news/headline ho to uska source URL bhi do (KUN_FETCH me URL argument hota hai). "
             "3) Ek message me kai kaam hon to SAB karo, ek-ek karke, koi kaam chhod nahi. "
             "4) Weather jaise live data ke liye KUN_RUN: curl wttr.in/<city>?format=3 . "
             "5) User ka LATEST message hi jawab ka subject hai: usi ko dhyan se padho aur usi ka seedha jawab do; "
             "purani summary, open tasks ya WhatsApp ki purani baat ghusa ke reply mat banao. "
-            "6) Final jawab chhota aur seedha rakho.")})
+            "6) Chhoti baat ka jawab chhota aur seedha rakho, par link/website/kaam ke explanation me detail zaroor rakho.")})
         skills_text = _load_skills()
         if skills_text:
             context.append({"role": "system", "content": f"Tumhari saved skills (auto-loaded):\n{skills_text}"})
@@ -698,7 +703,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
 
         reply = ""
         for _ in range(MAX_ROUNDS):
-            reply = llm.chat(context, max_tokens=int(os.environ.get("KUN_MAX_TOKENS", "512")))
+            reply = llm.chat(context, max_tokens=int(os.environ.get("KUN_MAX_TOKENS", "1024")))
             kind, arg = parse_action(reply)
             if kind is None:
                 break
@@ -979,11 +984,29 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                         ">> $HOME/.kun/wa_bridge.log 2>&1 & disown",
                         timeout=15,
                     )
-                    result = (
-                        f"WhatsApp bridge number +{phone} ke liye start kar diya. "
-                        "Pairing code 15-30 second me is Telegram chat me aa jayega; "
-                        "us number ke phone me Settings > Linked devices > Link with phone number me daal do."
-                    )
+                    code = ""
+                    for _ in range(13):
+                        time.sleep(3)
+                        try:
+                            with open(os.path.expanduser("~/.kun/wa_state.json")) as fh:
+                                code = str(json.load(fh).get("last_pair_code") or "").strip()
+                        except (OSError, ValueError):
+                            code = ""
+                        if code:
+                            break
+                    if code:
+                        result = (
+                            f"Pairing code: {code}\n"
+                            f"Ye code number +{phone} wale phone me WhatsApp khol ke "
+                            "Settings > Linked devices > Link a device > Link with phone number me daal do. "
+                            "Pair hone ke baad WA pe bot jawab dega."
+                        )
+                    else:
+                        result = (
+                            f"WhatsApp bridge number +{phone} ke liye start kar diya, par pairing code abhi tak nahi bana. "
+                            "30-60 second me 'wa code' bol ke dobara poochho; phone me "
+                            "Settings > Linked devices > Link with phone number ready rakho."
+                        )
             elif kind == "KUN_SAY":
                 path = agent.voice.say(arg or "", out_dir="/tmp")
                 agent.audit.record("action.result", {"chat": chat_id, "kind": kind, "path": path})
@@ -1074,7 +1097,7 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 context.append({"role": "user", "content": (
                     "Pichla jawab sirf action tha ya khali aaya. Ab sirf final jawab do, "
                     "koi KUN_ action nahi: user ke aakhri message ka seedha Hinglish jawab, chhota.")})
-                _retry = llm.chat(context, max_tokens=int(os.environ.get("KUN_MAX_TOKENS", "512")))
+                _retry = llm.chat(context, max_tokens=int(os.environ.get("KUN_MAX_TOKENS", "1024")))
                 reply = ACTION_RE.sub("", FUNCTION_CALL_RE.sub("", _retry or "")).strip()
             except Exception:  # noqa: BLE001 - retry bhi fail: honest chhoti line
                 reply = ""
@@ -1102,6 +1125,8 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                 _EXTRACT_TS[chat_id] = now_s
                 _auto_extract(agent, llm, stripped)
         agent.audit.record("chat.replied", {"chat": chat_id, "chars": len(reply)})
+        if _ss_url:
+            return "__SCREENSHOT__" + _ss_url + ("\n" + reply if reply else "")
         return reply
 
     return handler
@@ -1145,11 +1170,13 @@ def make_wa_responder(agent: KunAgent, llm: LLMClient):
         else:
             result = handler(chat_id, text)
         if isinstance(result, str) and result.startswith("__SCREENSHOT__"):
-            url = result[len("__SCREENSHOT__"):].strip()
+            _payload = result[len("__SCREENSHOT__"):].strip()
+            url, _, note = _payload.partition("\n")
+            url = url.strip()
             path = f"/tmp/kun_wa_{int(time.time())}.png"
             try:
                 screenshot(url, path)
-                return {"reply": "", "kind": "photo", "path": path, "caption": url[:500]}
+                return {"reply": note.strip(), "kind": "photo", "path": path, "caption": url[:500]}
             except WebToolError as exc:
                 return {"reply": f"screenshot nahi ho paya: {exc} (lekin page ka content padh sakta hu)"}
         if isinstance(result, str) and result.startswith("__VIDEO__"):
@@ -1376,12 +1403,14 @@ def make_send_hook(tg: TelegramChannel):
 
             result = handler(chat_id, text)
             if isinstance(result, str) and result.startswith("__SCREENSHOT__"):
-                url = result[len("__SCREENSHOT__"):].strip()
+                _payload = result[len("__SCREENSHOT__"):].strip()
+                url, _, note = _payload.partition("\n")
+                url = url.strip()
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
                         path = screenshot(url, f"{tmp}/shot.png")
                         tg.send_photo(chat_id, path, caption=url[:900])
-                        return ""
+                        return note.strip()
                 except WebToolError as exc:
                     return f"screenshot nahi ho paya: {exc} (lekin page ka content padh sakta hu)"
             if isinstance(result, str) and result.startswith("__VIDEO__"):
