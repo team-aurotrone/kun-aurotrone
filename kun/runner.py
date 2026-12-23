@@ -125,6 +125,25 @@ def _wa_bridge_cmd() -> str:
     local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wa", "start_wa.sh")
     if os.path.exists(local):
         return local
+    # self-heal: kabhi kabhi studio FS kun/wa kha jata hai; git se wapas laao
+    try:
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if os.path.isdir(os.path.join(repo, ".git")):
+            subprocess.run(["git", "-C", repo, "checkout", "HEAD", "--", "kun/wa"],
+                           capture_output=True, text=True, timeout=60)
+            nm = os.path.join(repo, "kun", "wa", "node_modules")
+            if os.path.exists(local) and not os.path.isdir(nm):
+                node_bin = os.path.expanduser("~/node24/bin")
+                env = dict(os.environ)
+                if os.path.isdir(node_bin):
+                    env["PATH"] = node_bin + os.pathsep + env.get("PATH", "")
+                subprocess.run(["npm", "install", "--omit=dev", "--no-audit", "--no-fund"],
+                               cwd=os.path.join(repo, "kun", "wa"), env=env,
+                               capture_output=True, text=True, timeout=300)
+    except Exception:
+        pass
+    if os.path.exists(local):
+        return local
     return os.path.expanduser("~/kun-wa/start_wa.sh")
 
 
