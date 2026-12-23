@@ -1,6 +1,6 @@
 """kun/imagine.py - text-to-image NVIDIA NIM endpoints se (jo nvapi keys rotation me hain).
 
-KUN_IMG: <prompt> isko chalata hai. Pehle flux-1-schnell (sabse tez), phir sd3.5-large,
+KUN_IMG: <prompt> isko chalata hai. Pehle flux.1-schnell (sabse tez), phir sd3.5-large,
 phir sdxl - jo pehle chale wo image deta hai. Output: /tmp/kun_img_<ms>.png
 """
 from __future__ import annotations
@@ -11,9 +11,22 @@ import os
 import time
 import urllib.request
 
-ENGINES = ("black-forest-labs/flux-1-schnell",
-           "stabilityai/stable-diffusion-3.5-large",
-           "stabilityai/stable-diffusion-xl-base-1.0")
+# (model path, payload builder) - NVIDIA NIM text-to-image endpoints
+def _flux_payload(prompt: str) -> dict:
+    return {"prompt": prompt, "mode": "base", "cfg_scale": 5.0,
+            "aspect_ratio": "1:1", "steps": 4, "seed": 0, "n": 1}
+
+def _sd35_payload(prompt: str) -> dict:
+    return {"prompt": prompt, "aspect_ratio": "1:1", "cfg_scale": 5.0,
+            "steps": 30, "seed": 0}
+
+def _sdxl_payload(prompt: str) -> dict:
+    return {"text_prompts": [{"text": prompt, "weight": 1.0}],
+            "cfg_scale": 5.0, "sampler": "K_DPM_2", "steps": 30, "seed": 0}
+
+ENGINES = (("black-forest-labs/flux.1-schnell", _flux_payload),
+           ("stabilityai/stable-diffusion-3.5-large", _sd35_payload),
+           ("stabilityai/stable-diffusion-xl", _sdxl_payload))
 
 
 def generate(prompt: str, key: str, out: str | None = None,
@@ -26,13 +39,11 @@ def generate(prompt: str, key: str, out: str | None = None,
         raise RuntimeError("NVIDIA API key nahi mili (NVIDIA_API_KEYS/NVIDIA_API_KEY)")
     out = out or "/tmp/kun_img_%d.png" % int(time.time() * 1000)
     last = ""
-    for model in ENGINES:
+    for model, payload_fn in ENGINES:
         try:
             req = urllib.request.Request(
                 "https://ai.api.nvidia.com/v1/genai/%s" % model,
-                data=json.dumps({"prompt": prompt, "mode": "base",
-                                 "cfg_scale": 5.0, "aspect_ratio": "1:1",
-                                 "n": 1}).encode(),
+                data=json.dumps(payload_fn(prompt)).encode(),
                 headers={"Accept": "application/json",
                          "Content-Type": "application/json",
                          "Authorization": "Bearer %s" % key.strip()})
@@ -41,7 +52,8 @@ def generate(prompt: str, key: str, out: str | None = None,
                 data = resp.read()
             if "json" in ctype:
                 doc = json.loads(data)
-                b64 = (doc.get("artifacts") or [{}])[0].get("base64") \
+                arts = doc.get("artifacts") or []
+                b64 = (arts[0].get("base64") if arts else "") \
                     or doc.get("image") or ""
                 if not b64:
                     last = "json me image nahi mili: %s" % str(doc)[:120]
@@ -54,5 +66,5 @@ def generate(prompt: str, key: str, out: str | None = None,
                 fh.write(data)
             return out
         except Exception as exc:  # noqa: BLE001 - agla engine try karo
-            last = str(exc)[:200]
+            last = "%s: %s" % (model.split("/")[-1], str(exc)[:160])
     raise RuntimeError("image generate nahi hui: %s" % last)
