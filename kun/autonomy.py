@@ -50,6 +50,37 @@ def is_risky(text: str) -> bool:
     low = (text or "").lower()
     return any(p in low for p in RISKY_PATTERNS)
 
+CAPTCHA_MARKERS = (
+    "recaptcha", "hcaptcha", "turnstile", "datadome", "captcha",
+    "are you a robot", "verify you are human", "confirm you are human",
+    "unusual traffic", "bot check",
+)
+
+FAILURE_SIGNS: dict[str, tuple[str, ...]] = {
+    "MISSING": ("no module named", "modulenotfound", "command not found",
+                "not recognized", "importerror"),
+    "TRANSIENT": ("timeout", "timed out", "429", "503", "rate limit",
+                  "temporarily unavailable", "connection reset", "etimedout"),
+    "BLOCKED": ("403", "forbidden", "unauthorized", "401", "permission denied",
+                "captcha", "are you a robot", "verify you are human"),
+}
+
+
+def looks_like_captcha(text: str) -> bool:
+    """Captcha/login wall markers: master-spec ke hisaab se bypass NAHI, owner report."""
+    low = (text or "").lower()
+    return any(m in low for m in CAPTCHA_MARKERS)
+
+
+def classify_failure(output: str) -> str:
+    """Failure class: MISSING / TRANSIENT / BLOCKED, warna ARGS."""
+    low = (output or "").lower()
+    for cls, signs in FAILURE_SIGNS.items():
+        if any(s in low for s in signs):
+            return cls
+    return "ARGS"
+
+
 
 class GoalStore:
     """Disk-backed goal store; har read/write fresh hota hai taaki do
@@ -79,13 +110,14 @@ class GoalStore:
 
     def open_goals(self) -> list[dict[str, Any]]:
         rows = [g for g in self._read().values()
-                if g.get("status") in ("running", "waiting_approval")]
+                if g.get("status") in ("running", "waiting_approval", "waiting_owner")]
         rows.sort(key=lambda g: g.get("created", 0))
         return rows
 
     def pending_for_chat(self, chat_id: Any) -> dict[str, Any] | None:
         for goal in self.open_goals():
-            if goal.get("status") == "waiting_approval" and goal.get("chat_id") == chat_id:
+            if (goal.get("status") in ("waiting_approval", "waiting_owner")
+                    and goal.get("chat_id") == chat_id):
                 return goal
         return None
 
@@ -122,7 +154,7 @@ class Autonomy:
             return "ye goal nahi mila"
         if chat_id is not None and goal.get("chat_id") != chat_id:
             return "ye goal isi chat ka nahi hai"
-        if goal.get("status") != "waiting_approval":
+        if goal.get("status") not in ("waiting_approval", "waiting_owner"):
             return "is goal par approval pending nahi hai"
         if not yes:
             goal["status"] = "cancelled"
@@ -131,9 +163,10 @@ class Autonomy:
             self._log("goal.cancelled", {"goal": goal_id})
             return "theek hai, wo goal cancel kar diya"
         for step in goal["steps"]:
-            if step.get("status") == "waiting_approval":
+            if step.get("status") in ("waiting_approval", "waiting_owner"):
                 step["status"] = "todo"
                 step["approved"] = True
+                step["attempts"] = 0  # owner ne wall clear ki, clean retry do
         goal["status"] = "running"
         self.store.save(goal)
         self._log("goal.approved", {"goal": goal_id})
@@ -228,6 +261,19 @@ class Autonomy:
             return
         step["attempts"] = int(step.get("attempts", 0)) + 1
         step["last_error"] = (reason or out)[-400:]
+        cls = classify_failure((reason or "") + " " + out)
+        step["fail_class"] = cls
+        self._log("goal.step_fail_class", {"goal": goal["id"], "step": step["n"],
+                                           "class": cls})
+        if cls == "BLOCKED" or looks_like_captcha(out):
+            # master spec: blocked wall (login/403/captcha) -> bypass nahi, owner report
+            kind = "captcha wall" if looks_like_captcha(out) else "blocked wall (login/403)"
+            step["status"] = "waiting_owner"
+            goal["status"] = "waiting_owner"
+            goal["note"] = f"step {step['n']}: {kind}"
+            self._log("goal.owner_pause", {"goal": goal["id"], "step": step["n"],
+                                           "class": cls})
+            return
         if step["attempts"] >= MAX_ATTEMPTS:
             step["status"] = "failed"
             goal["status"] = "failed"
@@ -235,6 +281,11 @@ class Autonomy:
                             f"{step['last_error'][:120]}")
             self._log("goal.step_failed", {"goal": goal["id"], "step": step["n"],
                                            "attempts": step["attempts"]})
+        elif cls == "TRANSIENT":
+            step["status"] = "todo"  # same command, agle tick par dobara (heal nahi)
+            self._log("goal.step_transient_retry",
+                      {"goal": goal["id"], "step": step["n"],
+                       "attempts": step["attempts"]})
         else:
             step["cmd"] = self._heal(step) or step["cmd"]
             step["status"] = "todo"
@@ -246,6 +297,8 @@ class Autonomy:
             wait = next((s for s in goal["steps"] if s.get("status") == "waiting_approval"), None)
             return (f"approval ka intezaar hai: {wait['desc']}\n"
                     "(haan / nahi me jawab do)" if wait else "approval ka intezaar hai")
+        if goal.get("status") == "waiting_owner":
+            return self._owner_wait_msg(goal)
         if goal.get("status") != "running":
             return ""
         while budget > 0:
@@ -264,6 +317,8 @@ class Autonomy:
             self.store.save(goal)
             if goal.get("status") == "failed":
                 return f"goal fail ho gaya: {goal.get('note', '')}"
+            if goal.get("status") == "waiting_owner":
+                return self._owner_wait_msg(goal)
         if all(s.get("status") == "done" for s in goal["steps"]):
             goal["status"] = "done"
             self.store.save(goal)
@@ -273,7 +328,19 @@ class Autonomy:
         if wait:
             return (f"approval ka intezaar hai: {wait['desc']}\n"
                     "(haan / nahi me jawab do)")
+        if any(s.get("status") == "waiting_owner" for s in goal["steps"]):
+            return self._owner_wait_msg(goal)
         return f"chal raha hai ({self._progress(goal)})"
+
+    def _owner_wait_msg(self, goal: dict[str, Any]) -> str:
+        wait = next((s for s in goal["steps"] if s.get("status") == "waiting_owner"), None)
+        if wait:
+            return (f"\U0001f916 {goal.get('note', 'blocked wall')}: main isse bypass nahi karunga, "
+                    "owner ki zaroorat hai.\n"
+                    f"step: {wait['desc']}\n"
+                    "(captcha/login wall khud solve karke 'haan' ya 'done' likho, "
+                    "kaam wahin se chalega)")
+        return "owner ki madad ka intezaar hai"
 
     def _progress(self, goal: dict[str, Any]) -> str:
         done = sum(1 for s in goal["steps"] if s.get("status") == "done")

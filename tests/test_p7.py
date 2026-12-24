@@ -99,5 +99,5 @@ def test_runner_prompt_mentions_new_tools():
     import kun.runner as runner
     sp = runner.SYSTEM_PROMPT
     for token in ("KUN_TOOL_CREATE", "KUN_EMAIL_WAIT", "MISSING_CAPABILITY",
-                  "FAILURE CLASSES", "REPORT FORMAT", "KUN_CAP_PROPOSE"):
+                  "FAILURE TABLE", "REPORT FORMAT", "KUN_CAP_PROPOSE"):
         assert token in sp, token

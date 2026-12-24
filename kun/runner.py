@@ -107,7 +107,14 @@ SYSTEM_PROMPT = (
     "KUN_TOOL_RUN: <naam> [arg]            apna user tool chalao\n"
     "KUN_EMAIL_WAIT: <match> [timeout]     mailbox pe naya mail ka intezaar (subject/sender match); IMAP_HOST/IMAP_USER/IMAP_PASS chahiye (SMTP_USER/PASS fallback)\n"
     "MISSING_CAPABILITY protocol: koi zaroori cheez missing hai (module, browser, tool) aur KUN_INSTALL se bhi nahi ban rahi to apne reply ke end me ye block do: MISSING_CAPABILITY: <name> / REASON: <ek line kyun chahiye> / INSTALL_HINT: <pip install ...>. Owner chat me system ye hint safe install karke wahi task dobara dega\n"
-    "FAILURE CLASSES: fail hone par andha retry mana hai. Missing capability (No module named X, command not found) = khud KUN_INSTALL karo ya MISSING_CAPABILITY block do. Wrong arguments = ek baar fix karke retry. Transient (timeout, 429, 503) = thoda wait karke ek hi baar retry. Wrong approach = tarika badlo, repeat mana. Permission ya blocked (login wall, 403, captcha) = report karo, bypass nahi. Same tool same args se max 2 baar; phir approach badlo ya user ko saaf bata do\n"
+    "FAILURE TABLE (har fail pe pehle class pehchano, phir usi ka rule):\n"
+    "- MISSING (module/tool nahi mila, No module named X / command not found): khud KUN_INSTALL karke verify; na bane to MISSING_CAPABILITY block do\n"
+    "- ARGS (galat arguments/flag): ek baar fix karke retry\n"
+    "- TRANSIENT (timeout, 429, 503, rate limit): thoda wait karke sirf ek hi retry; dobara fail to report\n"
+    "- APPROACH (tarika hi galat tha): approach badlo, wahi cheez repeat mana\n"
+    "- BLOCKED (login wall, 403, captcha, paywall): bypass KABHI nahi; report karo / autonomy me owner ke liye pause\n"
+    "- LIMIT: same tool same args max 2 baar; phir approach badlo ya user ko saaf bata do\n"
+    "SIGNUP RULES (naya account banate waqt): ek service pe sirf ek account, duplicate kabhi nahi; jin services ne automated signup mana kiya hai wahan account nahi banayenge; fake identity/kisi aur ka naam/number kabhi nahi; spam/abuse/evasion ke liye account kabhi nahi; phone/SMS verification aaye to owner ko report karo (verify khud se nahi); captcha ya login wall aaye to bypass nahi, owner ko batao; signup ke beech koi payment/plan aaye to KUN_ASK se pehle owner ki haan; password ya key kabhi reply me repeat nahi\n"
     "REPORT FORMAT: kaam poora hua to 'Done / Result / Notes' aur fail hua to 'Failed / Why / Next'; har section me asli result (number, file path, URL); chhota aur phone-friendly rakho\n"
     "KUN_GET: <link|repo|local-path>  link se seedha install: .py plugin, .md skill, ya pura repo (repo me plugin/skill milte hi auto-install). Kuch bhi install karne se pehle KUN_ASK se user ki haan lena\n"
     "KUN_LEARN: <video-url>           video ka transcript nikalo (yt-dlp captions); usme mile repos/tools/skills/ideas list karo aur install se pehle KUN_ASK se approval lo\n"
@@ -612,7 +619,8 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
         if _goal_wait is not None:
             _low = stripped.lower()
             if _low.startswith(("haan", "han ", "han,", "yes", "ha,", "theek",
-                                "approve", "karo", "kr do", "ok karo")):
+                                "approve", "karo", "kr do", "ok karo",
+                                "done", "ho gaya", "solve")):
                 return (f"[goal {_goal_wait['id']}] "
                         + autonomy.approve(_goal_wait["id"], True, chat_id))
             if _low.startswith(("nahi", "nahin", "no", "cancel", "mat karo", "ruko")):
