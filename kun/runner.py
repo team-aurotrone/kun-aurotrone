@@ -24,6 +24,9 @@ from typing import Any
 from .agent import KunAgent
 from .channels.telegram import TelegramChannel
 from .browser import browser_dispatch
+from .capabilities import (CapStore, email_wait, list_user_tools,
+                           parse_missing, run_user_tool, safe_install_cmd,
+                           tool_create, user_tools_dir)
 from .chat_history import ChatHistory
 from .llm import LLMClient, providers_from_config, save_providers
 from .web import WebToolError, fetch_url, find_urls, record_video, search_web
@@ -98,6 +101,14 @@ SYSTEM_PROMPT = (
     "aur jawab sab KUN ke naam se, is baat ko kabhi mat chhodo\n"
     "Shared memory: owner ke saare chats (Telegram + WhatsApp) ek hi conversation history use karte hain; TG pe bheji cheez WA pe bhi discuss ho sakti hai\n"
     "Plugins: ~/.kun/plugins/ me .py files (register() wali) auto-load hoti hain aur KUN_* actions deti hain; niche listed plugin actions owner-only hain\n"
+    "KUN_CAP_PROPOSE: <naam> | <reason> | <install_hint>  nayi capability maango: registry me jayegi, owner dekhega\n"
+    "KUN_CAP_LIST: <kuch nahi>             capability registry aur tumhare khud banaye user tools ki list\n"
+    "KUN_TOOL_CREATE: <naam>\n<python code>  apna tool khud banao (self-extension): main(arg) ya run(arg) function zaroori; KUN_TOOL_RUN: <naam> [arg] se chalega\n"
+    "KUN_TOOL_RUN: <naam> [arg]            apna user tool chalao\n"
+    "KUN_EMAIL_WAIT: <match> [timeout]     mailbox pe naya mail ka intezaar (subject/sender match); IMAP_HOST/IMAP_USER/IMAP_PASS chahiye (SMTP_USER/PASS fallback)\n"
+    "MISSING_CAPABILITY protocol: koi zaroori cheez missing hai (module, browser, tool) aur KUN_INSTALL se bhi nahi ban rahi to apne reply ke end me ye block do: MISSING_CAPABILITY: <name> / REASON: <ek line kyun chahiye> / INSTALL_HINT: <pip install ...>. Owner chat me system ye hint safe install karke wahi task dobara dega\n"
+    "FAILURE CLASSES: fail hone par andha retry mana hai. Missing capability (No module named X, command not found) = khud KUN_INSTALL karo ya MISSING_CAPABILITY block do. Wrong arguments = ek baar fix karke retry. Transient (timeout, 429, 503) = thoda wait karke ek hi baar retry. Wrong approach = tarika badlo, repeat mana. Permission ya blocked (login wall, 403, captcha) = report karo, bypass nahi. Same tool same args se max 2 baar; phir approach badlo ya user ko saaf bata do\n"
+    "REPORT FORMAT: kaam poora hua to 'Done / Result / Notes' aur fail hua to 'Failed / Why / Next'; har section me asli result (number, file path, URL); chhota aur phone-friendly rakho\n"
     "KUN_GET: <link|repo|local-path>  link se seedha install: .py plugin, .md skill, ya pura repo (repo me plugin/skill milte hi auto-install). Kuch bhi install karne se pehle KUN_ASK se user ki haan lena\n"
     "KUN_LEARN: <video-url>           video ka transcript nikalo (yt-dlp captions); usme mile repos/tools/skills/ideas list karo aur install se pehle KUN_ASK se approval lo\n"
     "KUN_INSTRUCT: <instruction>      user ki chat me di gayi custom/permanent instruction save karo (~/.kun/instructions.md); ye har message par context me aati hai. Jab user aage ke liye koi rule/tarika de, ye action lo\n"
@@ -784,11 +795,35 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
         context.append({"role": "user", "content": stripped})
         agent.audit.record("chat.received", {"chat": chat_id, "chars": len(stripped)})
 
+        import threading as _threading
+        threading_local = _threading.local()
+        threading_local.missing_installs = 0
         reply = ""
         for _ in range(MAX_ROUNDS):
             reply = llm.chat(context, max_tokens=int(os.environ.get("KUN_MAX_TOKENS", "1024")))
             kind, arg = parse_action(reply)
             if kind is None:
+                break
+            _missing_installs = getattr(threading_local, "missing_installs", 0)
+            if kind is None:
+                _miss = parse_missing(reply)
+                if _miss is not None and _is_owner(chat_id) and _missing_installs < 2:
+                    _cmd, _why = safe_install_cmd(_miss.get("hint") or "")
+                    CapStore(state_dir).propose(_miss["name"], _miss.get("reason", ""), _miss.get("hint", ""))
+                    agent.audit.record("capability.missing", {"name": _miss["name"]})
+                    context.append({"role": "assistant", "content": reply})
+                    if _cmd:
+                        _out = run_shell(_cmd, timeout=300)
+                        CapStore(state_dir).mark_installed(_miss["name"], "auto-install")
+                        threading_local.missing_installs = _missing_installs + 1
+                        context.append({"role": "user", "content":
+                            f"CAPABILITY INSTALLED ({_miss['name']}):\n{_out[:600]}\n"
+                            "Ab wahi task dobara try karo, agla action lo (ise dobara MISSING_CAPABILITY mat karo)."})
+                        continue
+                    context.append({"role": "user", "content":
+                        f"MISSING_CAPABILITY ({_miss['name']}) note ho gayi, auto-install nahi hua ({_why}). "
+                        "Kisi aur tarika se kaam poora karo ya user ko saaf bata do kya missing hai."})
+                    continue
                 break
             agent.audit.record("action", {"chat": chat_id, "kind": kind, "arg": arg})
             if (kind in {"KUN_RUN", "KUN_INSTALL", "KUN_WRITE", "KUN_ADDKEY",
@@ -801,7 +836,10 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                          "KUN_NODE", "KUN_DEPLOY", "KUN_VEDIT", "KUN_SKILL",
                          "KUN_CHANNELS",
                          "KUN_IMG", "KUN_POLL", "KUN_FIND", "KUN_HUB",
-                         "KUN_PROJECT", "KUN_PROFILE", "KUN_TASKS"}
+                         "KUN_PROJECT", "KUN_PROFILE", "KUN_TASKS",
+                         "KUN_CAP_PROPOSE", "KUN_CAP_LIST",
+                         "KUN_TOOL_CREATE", "KUN_TOOL_RUN",
+                         "KUN_EMAIL_WAIT"}
                     or kind in plugins) and not _is_owner(chat_id):
                 if not _owner_list():
                     result = ("server actions fail-closed band hain: KUN_OWNERS set nahi hai. "
@@ -1224,6 +1262,44 @@ def make_handler(agent: KunAgent, llm: LLMClient) -> Any:
                                 "Jo install karne layak ho, uske liye pehle KUN_ASK se user ki approval lo.")
                 except Exception as exc:  # noqa: BLE001
                     result = f"video nahi padha ja saka: {exc}"
+            elif kind == "KUN_CAP_PROPOSE":
+                _parts_c = [p.strip() for p in (arg or "").split("|")]
+                _cap = CapStore(state_dir)
+                _res_c = _cap.propose(_parts_c[0] if _parts_c else "",
+                                      _parts_c[1] if len(_parts_c) > 1 else "",
+                                      _parts_c[2] if len(_parts_c) > 2 else "")
+                agent.audit.record("capability.propose", {"name": (_parts_c[0] if _parts_c else "")[:40]})
+                result = _res_c.get("msg", "propose fail")
+            elif kind == "KUN_CAP_LIST":
+                _cap_l = CapStore(state_dir)
+                _tools_l = list_user_tools(user_tools_dir(state_dir))
+                result = _cap_l.list_all() + (("\nuser tools: " + ", ".join(_tools_l)) if _tools_l else "")
+            elif kind == "KUN_TOOL_CREATE":
+                _mtc = re.match(r"\s*([A-Za-z][A-Za-z0-9_.\-]{0,60})\s*:?\s*\n?(.*)$", arg or "", re.DOTALL)
+                if not _mtc or not (_mtc.group(2) or "").strip():
+                    result = "format: KUN_TOOL_CREATE: <naam>\n<python code, jisme main(arg) ya run(arg) ho>"
+                else:
+                    _ok_c, _msg_c = tool_create(user_tools_dir(state_dir), _mtc.group(1), _mtc.group(2))
+                    agent.audit.record("capability.tool_create", {"name": _mtc.group(1), "ok": _ok_c})
+                    result = _msg_c
+            elif kind == "KUN_TOOL_RUN":
+                _ptr = shlex.split(arg or "")
+                if not _ptr:
+                    result = "tool ka naam do: KUN_TOOL_RUN: <naam> [arg]"
+                else:
+                    _ok_r, _msg_r = run_user_tool(user_tools_dir(state_dir), _ptr[0], " ".join(_ptr[1:]))
+                    agent.audit.record("capability.tool_run", {"name": _ptr[0], "ok": _ok_r})
+                    result = _msg_r
+            elif kind == "KUN_EMAIL_WAIT":
+                _prts = shlex.split(arg or "")
+                if not _prts:
+                    result = "format: KUN_EMAIL_WAIT: <match> [timeout seconds]"
+                else:
+                    _ok_w, _msg_w = email_wait(
+                        _prts[0],
+                        int(_prts[1]) if len(_prts) > 1 and _prts[1].isdigit() else 120)
+                    agent.audit.record("capability.email_wait", {"match": _prts[0][:40], "ok": _ok_w})
+                    result = _msg_w
             else:  # pragma: no cover - unknown KUN_* action
                 result = "unknown action"
             context.append({"role": "user", "content": f"ACTION RESULT ({kind} {arg}):\n{result}\nAb ya to final jawab do ya agla action lo."})
